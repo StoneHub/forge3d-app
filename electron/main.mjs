@@ -829,6 +829,19 @@ ipcMain.handle('dialog:saveStlFile', async (_event, payload = {}) => {
   return { filePath, name: path.basename(filePath) }
 })
 
+ipcMain.handle('dialog:saveGcodeFile', async (_event, payload = {}) => {
+  const { content = '', suggestedName = 'model.gcode' } = payload
+  if (typeof content !== 'string' || !content) throw new Error('No G-code to save.')
+  const { canceled, filePath } = await dialog.showSaveDialog({
+    title: 'Export GRBL G-code',
+    defaultPath: suggestedName,
+    filters: [{ name: 'G-code files', extensions: ['gcode', 'nc', 'ngc'] }],
+  })
+  if (canceled || !filePath) return null
+  await fs.writeFile(filePath, content, 'utf8')
+  return { filePath, name: path.basename(filePath) }
+})
+
 ipcMain.handle('assembly:importPart', async (_event, options = {}) => {
   const requestedKind = options?.kind === 'stl' || options?.kind === 'scad' ? options.kind : 'any'
   const extensions = requestedKind === 'stl'
