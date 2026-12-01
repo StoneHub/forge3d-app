@@ -34,6 +34,9 @@ src/
     editor.jsx          # Monaco-based editor component
     examples.js         # Built-in .scad example gallery
     exporter.js         # STL export (Three.js scene → STL text)
+    gcode-export.js     # 2.5D CAM planning + GRBL G-code (pure JS)
+    cam-geometry.js     # Mesh sections, polygon offsets, clearance checks
+    gcode-export-dialog.jsx # G-code settings dialog
     icons.jsx           # 18 SVG icon components
     interpreter.js      # Tokenizer data for syntax highlighting only
     lsp-client.js       # OpenSCAD language server client

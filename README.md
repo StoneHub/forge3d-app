@@ -86,6 +86,7 @@ npm run capture:release-screenshot
 - **Embedded terminal** — PowerShell/bash terminal pane for running commands in workspace folder
 - **Workspace helpers** — recent files, workspace browser, and parameter jump-to-source links
 - **STL export** — one-click export of the rendered geometry
+- **[GRBL G-code export](docs/cnc-gcode-export.md)** — pocket and through-cut toolpaths with holding tabs for 2.5D parts on a CNC router
 - **[Local MCP modeling tools](docs/MCP.md)** — 15 provider-neutral tools for Design, multi-part Assembly, print-bed arrangement, STL export, and actual viewport PNG capture. The companion generates local client configuration; no provider account is required by Forge3D
 - **Dark / light theme**
 
@@ -130,6 +131,8 @@ forge3d-app/
 │       ├── params-sidebar.jsx      # Param controls and jump-to-source
 │       ├── start-sidebar.jsx       # Start panel with examples/templates
 │       ├── stl-parser.js           # Binary + ASCII STL
+│       ├── gcode-export.js         # 2.5D CAM planning + GRBL G-code
+│       ├── cam-geometry.js         # Mesh sections + polygon offsets
 │       ├── interpreter.js          # Tokenizer (syntax highlight only)
 │       ├── terminal.jsx            # Embedded terminal
 │       ├── workspace-sidebar.jsx   # Recent files + workspace browser
