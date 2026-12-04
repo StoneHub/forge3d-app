@@ -70,6 +70,8 @@ npm run capture:release-screenshot
 
 > **Build requirements:** Node.js 22, npm 10+, OpenSCAD, Python 3.x with `setuptools` (`pip install setuptools`), and native build tools for `node-pty`.
 
+See the [Windows build and smoke test runbook](docs/BUILD-WINDOWS.md) for the CI-matching Node/npm toolchain, NSIS packaging, and native render/export check.
+
 ---
 
 ## Features
