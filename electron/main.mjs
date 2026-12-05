@@ -230,7 +230,7 @@ function spawnLSP(win) {
   }
 
   try {
-    lspProcess = spawn(lspBin, [], {
+    lspProcess = spawn(lspBin, ['--stdio'], {
       stdio: ['pipe', 'pipe', 'pipe'],
       env: buildStableChildProcessEnv(),
     })
