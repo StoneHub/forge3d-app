@@ -6,7 +6,7 @@ import path from 'node:path';
 import { createDependencyWatcher, parseDependencyFile, selectWatchableDependencies } from '../electron/openscad-deps.mjs';
 
 function tempDir(t) {
-  const dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'forge3d-deps-test-')));
+  const dir = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), 'forge3d-deps-test-')));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   return dir;
 }
