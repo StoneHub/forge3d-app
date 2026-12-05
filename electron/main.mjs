@@ -11,6 +11,7 @@ import { resolveOpenScadLaunch } from './openscad-bin.mjs'
 import { isAllowedExternalUrl, isAllowedRendererNavigation } from './security.mjs'
 import { installMcpBridge } from './mcp-bridge.mjs'
 import { getAppIconPath, setDevelopmentDockIcon } from './app-icons.mjs'
+import { createTerminalSnapshotStore } from './terminal-snapshot.mjs'
 
 // ── node-pty import (with fallback) ─────────────────────────────────────────
 let pty = null
@@ -1199,6 +1200,7 @@ let terminalState = {
   status: 'idle',
   pid: null,
   cwd: null,
+  snapshotPath: null,
   shellId: null,
   shellLabel: null,
   shellCommand: null,
@@ -1272,8 +1274,34 @@ function getTerminalStateSnapshot() {
   return { ...terminalState }
 }
 
-function normalizeTerminalCwd(requestedCwd) {
-  if (requestedCwd && fsSync.existsSync(requestedCwd)) return requestedCwd
+let terminalSnapshots = null
+
+function getTerminalSnapshots() {
+  if (!terminalSnapshots) {
+    const baseDir = app?.isReady?.() ? app.getPath('temp') : os.tmpdir()
+    terminalSnapshots = createTerminalSnapshotStore({ baseDir })
+  }
+  return terminalSnapshots
+}
+
+function isTerminalSnapshot(value) {
+  return Boolean(value && typeof value === 'object' && typeof value.code === 'string')
+}
+
+function normalizeTerminalCwd(requestedCwd, snapshot = null) {
+  if (requestedCwd && fsSync.existsSync(requestedCwd)) return { cwd: requestedCwd, snapshotPath: null }
+  if (isTerminalSnapshot(snapshot)) {
+    try {
+      const { dir, filePath } = getTerminalSnapshots().write(snapshot)
+      return { cwd: dir, snapshotPath: filePath }
+    } catch (err) {
+      console.warn('[Terminal] Could not write the model snapshot:', err.message)
+    }
+  }
+  return { cwd: resolveFallbackTerminalCwd(), snapshotPath: null }
+}
+
+function resolveFallbackTerminalCwd() {
   const config = loadConfig()
   if (config.workspaceFolder && fsSync.existsSync(config.workspaceFolder)) return config.workspaceFolder
   return os.homedir()
@@ -1299,7 +1327,7 @@ async function ensureNodePty() {
 }
 
 async function spawnTerminalSession(options = {}) {
-  const { cwd, forceRestart = false, shellId = null } = options
+  const { cwd, forceRestart = false, shellId = null, snapshot = null } = options
   const ptyError = await ensureNodePty()
   if (ptyError) {
     return { error: ptyError, state: getTerminalStateSnapshot() }
@@ -1330,7 +1358,7 @@ async function spawnTerminalSession(options = {}) {
   }
 
   const sessionId = ++terminalSessionId
-  const workingDir = normalizeTerminalCwd(cwd)
+  const { cwd: workingDir, snapshotPath } = normalizeTerminalCwd(cwd, snapshot)
 
   try {
     ptyProcess = pty.spawn(shell.command, shell.args, {
@@ -1345,6 +1373,7 @@ async function spawnTerminalSession(options = {}) {
       status: 'running',
       pid: ptyProcess.pid,
       cwd: workingDir,
+      snapshotPath,
       shellId: shell.id,
       shellLabel: shell.label,
       shellCommand: shell.command,
@@ -1380,6 +1409,7 @@ async function spawnTerminalSession(options = {}) {
       status: 'error',
       pid: null,
       cwd: workingDir,
+      snapshotPath,
       shellId: shell.id,
       shellLabel: shell.label,
       shellCommand: shell.command,
@@ -1399,6 +1429,23 @@ ipcMain.handle('terminal:getState', () => getTerminalStateSnapshot())
 
 ipcMain.handle('terminal:spawn', async (_event, options = {}) => {
   return spawnTerminalSession(options)
+})
+
+// Keep the unsaved-model snapshot in step with the code being rendered. This
+// never creates the folder; it only updates one a terminal already opened in.
+ipcMain.handle('terminal:syncSnapshot', (_event, snapshot) => {
+  if (!isTerminalSnapshot(snapshot) || !terminalSnapshots) return null
+  try {
+    const result = terminalSnapshots.sync(snapshot)
+    if (result && terminalState.cwd === result.dir) {
+      terminalState = { ...terminalState, snapshotPath: result.filePath }
+      emitTerminalState()
+    }
+    return result
+  } catch (err) {
+    console.warn('[Terminal] Could not update the model snapshot:', err.message)
+    return null
+  }
 })
 
 ipcMain.handle('terminal:restart', async (_event, options = {}) => {
@@ -1471,6 +1518,14 @@ app.on('window-all-closed', () => {
   if (lspProcess) { lspProcess.kill(); lspProcess = null }
   if (ptyProcess) { ptyProcess.kill(); ptyProcess = null }
   if (process.platform !== 'darwin' || isMcpSession) app.quit()
+})
+
+app.on('will-quit', () => {
+  try {
+    terminalSnapshots?.dispose()
+  } catch (err) {
+    console.warn('[Terminal] Could not remove the model snapshot folder:', err.message)
+  }
 })
 
 app.on('before-quit', () => {

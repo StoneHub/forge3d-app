@@ -70,6 +70,7 @@ contextBridge.exposeInMainWorld('forgeAPI', {
   getTerminalState: () => ipcRenderer.invoke('terminal:getState'),
   spawnTerminal: (options) => ipcRenderer.invoke('terminal:spawn', options),
   restartTerminal: (options) => ipcRenderer.invoke('terminal:restart', options),
+  syncTerminalSnapshot: (snapshot) => ipcRenderer.invoke('terminal:syncSnapshot', snapshot),
   writeTerminal: (data) => ipcRenderer.invoke('terminal:write', data),
   resizeTerminal: (cols, rows) => ipcRenderer.invoke('terminal:resize', cols, rows),
   killTerminal: () => ipcRenderer.invoke('terminal:kill'),

@@ -72,6 +72,11 @@ export default function TerminalSidebar({
             <div style={{ color: colors.textSoft, fontSize: '11px', lineHeight: 1.5, marginTop: '5px', wordBreak: 'break-word' }}>
               {sessionState?.cwd || suggestedProjectPath || 'Home directory'}
             </div>
+            {sessionState?.snapshotPath && (
+              <div style={{ color: colors.textMuted, fontSize: '11px', lineHeight: 1.5, marginTop: '5px', wordBreak: 'break-word' }}>
+                Unsaved model: a temporary copy of the rendered code is at {sessionState.snapshotPath}
+              </div>
+            )}
           </div>
         </div>
 
