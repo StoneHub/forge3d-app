@@ -65,6 +65,14 @@ contextBridge.exposeInMainWorld('forgeAPI', {
     return () => ipcRenderer.removeListener('lsp-recv', handler)
   },
 
+  // Files the last render read; changes arrive as file:dependencyChanged.
+  watchDependencies: (paths) => ipcRenderer.invoke('deps:watch', paths),
+  onDependencyChanged: (cb) => {
+    const handler = (_event, payload) => cb(payload)
+    ipcRenderer.on('file:dependencyChanged', handler)
+    return () => ipcRenderer.removeListener('file:dependencyChanged', handler)
+  },
+
   // Terminal bridge (Electron-only)
   listTerminalShells: () => ipcRenderer.invoke('terminal:listShells'),
   getTerminalState: () => ipcRenderer.invoke('terminal:getState'),

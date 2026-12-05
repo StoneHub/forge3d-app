@@ -1,5 +1,6 @@
 import fs from 'node:fs/promises'
 import path from 'node:path'
+import { canonicalPath } from './openscad-deps.mjs'
 
 export function formatScadFailure(error, { inputPath, sourceName = 'Current buffer' } = {}) {
   return [...new Set([error.stderr, error.stdout, error.message]
@@ -34,8 +35,11 @@ export function createScadSourceRenderer({ renderInput, createPaths }) {
         throw new Error('OpenSCAD returned no STL geometry.')
       }
       succeeded = true
+      // A buffer render reads a generated copy; that copy is not a dependency.
+      const generatedInput = isBuffer ? canonicalPath(inputPath) : null
       return {
         ...result,
+        dependencies: (result.dependencies || []).filter((entry) => canonicalPath(entry) !== generatedInput),
         source: { kind: isBuffer ? 'active-render' : 'scad-file', filePath: sourcePath },
         sourceName,
         debugSourcePath: null,
