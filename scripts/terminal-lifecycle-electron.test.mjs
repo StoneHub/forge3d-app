@@ -20,10 +20,12 @@ test('native xterm survives hidden startup, rerenders, themes, hide/show and dis
     await server.listen();
     const address = server.httpServer.address();
     const output = await new Promise((resolve, reject) => {
+      const env = { ...process.env, FORGE3D_TERMINAL_TEST_PROFILE: profile,
+        FORGE3D_TERMINAL_TEST_URL: `http://127.0.0.1:${address.port}/scripts/fixtures/terminal-lifecycle/index.html` };
+      delete env.ELECTRON_RUN_AS_NODE;
       child = spawn(electron, [path.join(repoRoot, 'scripts/fixtures/terminal-lifecycle/electron.mjs')], {
         cwd: repoRoot,
-        env: { ...process.env, ELECTRON_RUN_AS_NODE: '', FORGE3D_TERMINAL_TEST_PROFILE: profile,
-          FORGE3D_TERMINAL_TEST_URL: `http://127.0.0.1:${address.port}/scripts/fixtures/terminal-lifecycle/index.html` },
+        env,
         stdio: ['ignore', 'pipe', 'pipe'],
       });
       let text = '';

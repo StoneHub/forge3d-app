@@ -230,7 +230,7 @@ function spawnLSP(win) {
   }
 
   try {
-    lspProcess = spawn(lspBin, [], {
+    lspProcess = spawn(lspBin, ['--stdio'], {
       stdio: ['pipe', 'pipe', 'pipe'],
       env: buildStableChildProcessEnv(),
     })
@@ -826,6 +826,19 @@ ipcMain.handle('dialog:saveStlFile', async (_event, payload = {}) => {
   await fs.writeFile(filePath, content, 'utf8')
   addRecentFile(filePath)
   buildAppMenu()
+  return { filePath, name: path.basename(filePath) }
+})
+
+ipcMain.handle('dialog:saveGcodeFile', async (_event, payload = {}) => {
+  const { content = '', suggestedName = 'model.gcode' } = payload
+  if (typeof content !== 'string' || !content) throw new Error('No G-code to save.')
+  const { canceled, filePath } = await dialog.showSaveDialog({
+    title: 'Export GRBL G-code',
+    defaultPath: suggestedName,
+    filters: [{ name: 'G-code files', extensions: ['gcode', 'nc', 'ngc'] }],
+  })
+  if (canceled || !filePath) return null
+  await fs.writeFile(filePath, content, 'utf8')
   return { filePath, name: path.basename(filePath) }
 })
 

@@ -16,3 +16,6 @@ npm-debug.log*
 .mcp.json
 .superpowers/
 __pycache__/
+
+/.firebase/
+/output/

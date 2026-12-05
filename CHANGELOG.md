@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- GRBL G-code export for 2.5D parts. Pockets and rabbets are cleared, cut-outs are profiled through with holding tabs, and every pass is checked against the part before G-code is written. See [CNC G-code export](docs/cnc-gcode-export.md).
+
 ## 3.2.0 - 2026-10-22
 
 Forge3D v3.2.0 adds a real local MCP modeling workflow and fixes everyday preview behavior.

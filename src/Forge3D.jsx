@@ -11,6 +11,8 @@ import { DEFAULT_FILE_NAME, getDefaultWorkspace, loadWorkspace, saveWorkspace } 
 import { CodeEditor } from "./forge3d/editor.jsx";
 import { extractOpenScadSymbols } from "./forge3d/editor-language.js";
 import { exportSceneToSTL } from "./forge3d/exporter.js";
+import { generateGrblGcode } from "./forge3d/gcode-export.js";
+import GcodeExportDialog from "./forge3d/gcode-export-dialog.jsx";
 import { parseSTL } from "./forge3d/stl-parser.js";
 import { useLSP } from "./forge3d/lsp-client.js";
 import { parseParams, applyParamChange } from "./forge3d/param-parser.js";
@@ -394,6 +396,7 @@ export default function Forge3D() {
   const timerRef = useRef(null);
   const editorRef = useRef(null);
   const [isDraggingFile, setIsDraggingFile] = useState(false);
+  const [gcodeDialogOpen, setGcodeDialogOpen] = useState(false);
   const [stlGeometry, setStlGeometry] = useState(null);
   const [mode, setMode] = useState('design');
   const [assemblyScenePath, setAssemblyScenePath] = useState(null);
@@ -1934,6 +1937,20 @@ export default function Forge3D() {
     }
   }, [assemblyScenePath, currentFileName, forgeAPI, mode, scene]);
 
+  const handleExportGcode = useCallback(async (settings) => {
+    if (!scene) throw new Error('Build the model before exporting G-code.');
+    const baseName = mode === 'assembly'
+      ? (assemblyScenePath?.split(/[\\/]/).pop()?.replace(/\.forge3dscene\.json$/i, '') || currentFileName.replace(/\.scad$/i, '') || 'assembly')
+      : currentFileName.replace(/\.scad$/i, '');
+    // Reuse the STL export path so G-code sees exactly the geometry an STL would.
+    const { vertices } = parseSTL(exportSceneToSTL(scene));
+    const { gcode, summary, warnings } = generateGrblGcode(vertices, settings, { title: baseName });
+    const saved = await forgeAPI.saveGcodeFile({ content: gcode, suggestedName: `${baseName}.gcode` });
+    if (!saved) return { warnings, error: 'Export cancelled.' };
+    setStatusMessage(`Exported G-code ${saved.name || `${baseName}.gcode`} (about ${Math.max(1, Math.round(summary.estimatedMinutes))} min)`);
+    return { summary, warnings, savedName: saved.name || `${baseName}.gcode` };
+  }, [assemblyScenePath, currentFileName, forgeAPI, mode, scene]);
+
   const toggleBottomPanel = () => {
     if (bottomPanelCollapsed) {
       expandBottomPanel();
@@ -2302,6 +2319,13 @@ export default function Forge3D() {
         </div>
       )}
 
+      <GcodeExportDialog
+        colors={colors}
+        open={gcodeDialogOpen}
+        onClose={() => setGcodeDialogOpen(false)}
+        onExport={handleExportGcode}
+      />
+
       {/* ── Toolbar ── */}
       <ForgeToolbar
         autoRun={autoRun}
@@ -2319,6 +2343,7 @@ export default function Forge3D() {
         onAutoRunChange={setAutoRun}
         onCancelBuild={cancelBuild}
         onEnterAssemblyMode={enterAssemblyMode}
+        onExportGcode={() => setGcodeDialogOpen(true)}
         onExportStl={handleExportSTL}
         onNewFile={resetWorkspace}
         onOpenFile={openFile}
