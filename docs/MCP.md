@@ -8,6 +8,8 @@ The live demo creates a reinforced mounting bracket, changes its width from 64 t
 
 **Each connection starts a new, visible, isolated Forge3D window. It does not attach to an already-open Forge3D window or read that window's unsaved model.** The MCP window has a fresh temporary user-data directory. Normal settings, recent files, and workspace state are not reused. You can inspect the changes in the MCP window while the client works.
 
+**To keep the session off your screen, add `--headless`** to the launcher arguments, after `--app` and its path if you use them. The window is then created hidden and never shown. On macOS the app has no Dock icon and never becomes the active app, so an agent can work while you use the computer. Rendering, export and `forge3d_capture_viewport` work the same, because the hidden window keeps drawing. To watch a headless session, reconnect without the flag. Headless mode has been checked on macOS only.
+
 ## Trust boundary
 
 **This is a trusted local-code integration, not a filesystem sandbox.** OpenSCAD `include`, `use`, `import`, and `surface` can read files with the application's OS permissions. A fresh app profile does not restrict that access. Connect only clients you trust, review proposed source and tool calls, and do not render untrusted source. If you need stronger isolation, run the entire application under a separate, restricted OS account or an appropriate sandbox.
@@ -240,7 +242,7 @@ With a source checkout, a built renderer, a graphical desktop, and native OpenSC
 node scripts/mcp-demo.mjs --output /absolute/path/to/a/new-demo-directory
 ```
 
-Add `--keep-open` to leave the completed model visible until Ctrl+C. Without it, the script closes the MCP connection and verifies shutdown. The default output directory is `output/mcp-demo`; **the demo script writes fixed artifact names and can overwrite prior demo artifacts there**, so choose a new output directory when preserving previous runs matters. This is separate from the MCP STL tool's non-overwriting temporary exports.
+Add `--headless` to run the demo with a hidden window. Add `--keep-open` to leave the completed model visible until Ctrl+C. Without it, the script closes the MCP connection and verifies shutdown. The default output directory is `output/mcp-demo`; **the demo script writes fixed artifact names and can overwrite prior demo artifacts there**, so choose a new output directory when preserving previous runs matters. This is separate from the MCP STL tool's non-overwriting temporary exports.
 
 The script acts as an actual stdio MCP client. It discovers all six tools, edits and resizes a reinforced mounting bracket to 72 × 30 × 38 mm, performs native quick/final renders, rejects stale revisions and invalid/partial parameter edits, checks export/path protections, deliberately triggers a native syntax failure, and recovers to a valid final model. It saves:
 
@@ -274,7 +276,7 @@ The framing and lifecycle follow the official [transport](https://modelcontextpr
 - **OpenSCAD missing or render failure:** inspect the tool's diagnostics and configure/install the native OpenSCAD executable using the normal Forge3D workflow. Startup alone does not prove a native renderer is available.
 - **Model changed:** read `forge3d_get_model` and use its current revision. Keep the human's newer edits.
 - **No current final render:** render at `"final"` after the last edit, then export.
-- **Viewport not drawing:** restore the visible MCP window and retry capture. A minimized/background window may suspend drawing; the tool fails rather than returning a made-up image.
+- **Viewport not drawing:** restore the visible MCP window and retry capture, or use `--headless`, which keeps a hidden window drawing. A minimized/background window may suspend drawing; the tool fails rather than returning a made-up image.
 - **Invalid protocol output:** configure `node` directly, not a noisy shell/npm wrapper. All stdout lines must be JSON; stderr logs are expected.
 
 Run transport/protocol checks with:

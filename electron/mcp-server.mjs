@@ -138,6 +138,7 @@ export function launchMcpServer({
   env = process.env,
   spawnProcess = spawn,
   bridgeOptions = {},
+  headless = false,
 } = {}) {
   if (appPath !== undefined && electronPath !== undefined) throw new Error('--app and --electron are mutually exclusive')
   if (appPath !== undefined && (typeof appPath !== 'string' || !path.isAbsolute(appPath) || appPath.includes('\0'))) throw new Error('--app requires an absolute path to the packaged Forge3D executable')
@@ -148,6 +149,8 @@ export function launchMcpServer({
   const serverVersion = JSON.parse(fs.readFileSync(path.join(appRoot, 'package.json'), 'utf8')).version
   const childEnv = { ...env, FORGE3D_MCP_CHILD: '1', FORGE3D_SKIP_START_PREVIEWS: '1' }
   delete childEnv.ELECTRON_RUN_AS_NODE
+  delete childEnv.FORGE3D_MCP_HEADLESS
+  if (headless) childEnv.FORGE3D_MCP_HEADLESS = '1'
   const child = spawnProcess(executable, args, {
     cwd: appRoot, env: childEnv, stdio: ['ignore', 'pipe', 'pipe', 'ipc'], shell: false,
   })
@@ -175,9 +178,11 @@ export function parseLauncherArgs(argv) {
   let electronPath
   let appPath
   let help = false
+  let headless = false
   for (let i = 0; i < argv.length; i++) {
     const option = argv[i]
     if (option === '--help' || option === '-h') help = true
+    else if (option === '--headless') headless = true
     else if ((option === '--electron' || option === '--app') && argv[i + 1] && !argv[i + 1].startsWith('--')) {
       if (electronPath !== undefined || appPath !== undefined) throw new Error('Specify only one --app or --electron option; they are mutually exclusive')
       const executable = argv[++i]
@@ -188,13 +193,13 @@ export function parseLauncherArgs(argv) {
       } else electronPath = path.resolve(executable)
     } else throw new Error(`Unknown or incomplete option: ${option}`)
   }
-  return { electronPath, appPath, help }
+  return { electronPath, appPath, help, headless }
 }
 
 async function main() {
-  const { help, electronPath, appPath } = parseLauncherArgs(process.argv.slice(2))
+  const { help, electronPath, appPath, headless } = parseLauncherArgs(process.argv.slice(2))
   if (help) {
-    process.stderr.write('Forge3D MCP stdio server\nUsage: node electron/mcp-server.mjs [--electron /path/to/electron | --app /absolute/path/to/Forge3D]\nSource mode: install dependencies and run npm run build first.\nPackaged mode (--app): Node.js and the matching installed Forge3D app; no npm install or dist build required.\nStarts a new isolated visible Forge3D session.\n')
+    process.stderr.write('Forge3D MCP stdio server\nUsage: node electron/mcp-server.mjs [--electron /path/to/electron | --app /absolute/path/to/Forge3D] [--headless]\nSource mode: install dependencies and run npm run build first.\nPackaged mode (--app): Node.js and the matching installed Forge3D app; no npm install or dist build required.\nStarts a new isolated Forge3D session, visible unless --headless: then the window stays hidden and never takes focus.\n')
     return
   }
   if (appPath !== undefined) {
@@ -202,7 +207,7 @@ async function main() {
     try { executable = fs.statSync(appPath) } catch { throw new Error(`Packaged Forge3D executable not found: ${appPath}`) }
     if (!executable.isFile()) throw new Error('--app must point to the executable file, not a directory or .app bundle. On macOS use Forge3D.app/Contents/MacOS/Forge3D.')
   } else if (!fs.existsSync(path.join(APP_ROOT, 'dist', 'index.html'))) throw new Error('Renderer build not found. Run npm run build before starting Forge3D MCP, or use --app with an installed Forge3D executable.')
-  const server = launchMcpServer({ electronPath, appPath })
+  const server = launchMcpServer({ electronPath, appPath, headless })
   const stop = () => server.close()
   process.once('SIGINT', stop)
   process.once('SIGTERM', stop)

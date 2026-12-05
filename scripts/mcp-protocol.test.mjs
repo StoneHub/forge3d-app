@@ -348,6 +348,7 @@ test('launcher uses shell-free isolated child IPC and routes all child logs to s
   assert.equal(launch[2].env.FORGE3D_SKIP_START_PREVIEWS, '1')
   assert.equal(launch[2].env.ELECTRON_RUN_AS_NODE, undefined)
   assert.equal(launch[2].env.TEST, 'kept')
+  assert.equal(launch[2].env.FORGE3D_MCP_HEADLESS, undefined, 'visible unless --headless')
   child.stdout.write('renderer chatter\n')
   child.stderr.write('native diagnostic\n')
   input.write(`${JSON.stringify(init())}\n`)
@@ -395,7 +396,9 @@ test('real child process IPC round trip and stdin EOF shutdown are clean', async
 })
 
 test('launcher options are explicit and CLI help never contaminates stdout', () => {
-  assert.deepEqual(parseLauncherArgs([]), { electronPath: undefined, appPath: undefined, help: false })
+  assert.deepEqual(parseLauncherArgs([]), { electronPath: undefined, appPath: undefined, help: false, headless: false })
+  assert.equal(parseLauncherArgs(['--headless']).headless, true)
+  assert.equal(parseLauncherArgs(['--app', process.execPath, '--headless']).appPath, process.execPath)
   assert.equal(parseLauncherArgs(['--help']).help, true)
   // Use this platform's absolute executable path (POSIX paths acquire a drive
   // prefix on Windows when the launcher intentionally normalizes them).
@@ -413,7 +416,7 @@ test('launcher options are explicit and CLI help never contaminates stdout', () 
   const result = spawnSync(process.execPath, ['electron/mcp-server.mjs', '--help'], { cwd: APP_ROOT, encoding: 'utf8' })
   assert.equal(result.status, 0)
   assert.equal(result.stdout, '')
-  assert.match(result.stderr, /new isolated visible Forge3D session/)
+  assert.match(result.stderr, /new isolated Forge3D session, visible unless --headless/)
   assert.match(result.stderr, /--app/)
 })
 
@@ -531,4 +534,19 @@ test('standalone companion layout runs packaged IPC without Electron dependency 
   assert.match(sourceMode.stderr, /Renderer build not found/)
   assert.match(sourceMode.stderr, /--app/)
   assert.equal(sourceMode.stdout, '')
+})
+
+test('--headless asks the child for a hidden window, and only when requested', async (t) => {
+  for (const [headless, env, expected] of [[true, {}, '1'], [false, { FORGE3D_MCP_HEADLESS: '1' }, undefined]]) {
+    const child = new MockChild()
+    let launch
+    const server = launchMcpServer({
+      input: new PassThrough(), output: new PassThrough(), diagnostics: new PassThrough(),
+      electronPath: '/electron', env, headless,
+      spawnProcess: (...args) => { launch = args; return child },
+    })
+    assert.equal(launch[2].env.FORGE3D_MCP_HEADLESS, expected, `headless=${headless}`)
+    server.close()
+    await server.finished
+  }
 })
