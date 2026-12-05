@@ -578,7 +578,10 @@ function emitOpenScadProgress(webContents, payload) {
   }
 }
 
-async function renderScadInput(inputPath, outputPath, { removeInput = false, cwd = undefined, requestId = null, webContents = null, defineOverrides = [] } = {}) {
+async function renderScadInput(inputPath, outputPath, { removeInput = false, cwd = undefined, requestId = null, webContents = null, defineOverrides = [], stdinCode = null } = {}) {
+  // With stdinCode, OpenSCAD reads the source from stdin ('-'); inputPath is
+  // then only the debug copy.
+  const inputArg = typeof stdinCode === 'string' ? '-' : inputPath
   // OpenSCAD resolves includes relative to the generated file, not just cwd.
   const env = buildStableChildProcessEnv(cwd ? {
     OPENSCADPATH: [cwd, process.env.OPENSCADPATH].filter(Boolean).join(path.delimiter),
@@ -601,7 +604,7 @@ async function renderScadInput(inputPath, outputPath, { removeInput = false, cwd
     await ensureNativeToolUserFolders(env)
     const startedAt = Date.now()
     const openscadLaunch = getOpenScadResolution()
-    const command = buildRenderCommand(inputPath, outputPath, defineOverrides, openscadLaunch, dependencyPath)
+    const command = buildRenderCommand(inputArg, outputPath, defineOverrides, openscadLaunch, dependencyPath)
     if (!openscadLaunch.command) {
       const err = new Error(openscadLaunch.message)
       err.code = 'ENOENT'
@@ -614,7 +617,7 @@ async function renderScadInput(inputPath, outputPath, { removeInput = false, cwd
     }
 
     return await new Promise((resolve, reject) => {
-      const spawnArgs = buildOpenScadSpawnArgs(openscadLaunch, inputPath, outputPath, defineOverrides, dependencyPath)
+      const spawnArgs = buildOpenScadSpawnArgs(openscadLaunch, inputArg, outputPath, defineOverrides, dependencyPath)
       const child = spawn(openscadLaunch.command, spawnArgs, {
         cwd,
         env,
@@ -673,6 +676,13 @@ async function renderScadInput(inputPath, outputPath, { removeInput = false, cwd
         cwd: cwd || null,
         elapsedMs: 0,
       })
+
+      if (inputArg === '-') {
+        child.stdin.on('error', () => {}) // a failed launch surfaces through 'error'/'close'
+        child.stdin.end(stdinCode, 'utf8')
+      } else {
+        child.stdin?.end()
+      }
 
       child.stdout.on('data', (chunk) => attachProcessOutput(chunk, 'stdout'))
       child.stderr.on('data', (chunk) => attachProcessOutput(chunk, 'stderr'))

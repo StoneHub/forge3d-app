@@ -6,10 +6,16 @@ export function formatScadFailure(error, { inputPath, sourceName = 'Current buff
   return [...new Set([error.stderr, error.stdout, error.message]
     .filter(Boolean)
     .map((value) => {
-      const text = String(value)
-      return (inputPath ? text.split(inputPath).join(sourceName)
-        .split(path.basename(inputPath)).join(sourceName) : text).trim()
+      return nameStdinSource(String(value), inputPath, sourceName).trim()
     }))].join('\n') || 'OpenSCAD render failed.'
+}
+
+// OpenSCAD names a source read from stdin `<stdin>`, and a generated input by
+// its scratch path; show the document's name instead.
+export function nameStdinSource(text, inputPath, sourceName) {
+  let named = String(text ?? '').split('<stdin>').join(sourceName)
+  if (inputPath) named = named.split(inputPath).join(sourceName).split(path.basename(inputPath)).join(sourceName)
+  return named
 }
 
 // Design buffers and source-file imports share the same native result contract.
@@ -25,11 +31,18 @@ export function createScadSourceRenderer({ renderInput, createPaths }) {
     let succeeded = false
 
     try {
+      // The generated copy stays on disk for the debug-source action.
       if (isBuffer) await fs.writeFile(inputPath, code, 'utf8')
+      const cwd = sourcePath && !sourcePath.includes('.asar') ? path.dirname(sourcePath) : undefined
       const result = await renderInput(inputPath, outputPath, {
         ...options,
-        cwd: sourcePath && !sourcePath.includes('.asar') ? path.dirname(sourcePath) : undefined,
+        cwd,
         removeInput: false,
+        // A saved document's buffer is piped through stdin with its folder as
+        // the working directory. OpenSCAD resolves import() and surface()
+        // relative to the file that calls them, which for the scratch copy
+        // was the render cache, so relative meshes were silently dropped.
+        ...(isBuffer && cwd ? { stdinCode: code } : {}),
       })
       if (!Buffer.isBuffer(result?.stlBuffer) || result.stlBuffer.length === 0) {
         throw new Error('OpenSCAD returned no STL geometry.')
@@ -39,6 +52,8 @@ export function createScadSourceRenderer({ renderInput, createPaths }) {
       const generatedInput = isBuffer ? canonicalPath(inputPath) : null
       return {
         ...result,
+        stdout: nameStdinSource(result.stdout, null, sourceName),
+        stderr: nameStdinSource(result.stderr, null, sourceName),
         dependencies: (result.dependencies || []).filter((entry) => canonicalPath(entry) !== generatedInput),
         source: { kind: isBuffer ? 'active-render' : 'scad-file', filePath: sourcePath },
         sourceName,

@@ -3,7 +3,7 @@ import fs from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
 import test from 'node:test'
-import { createScadSourceRenderer, formatScadFailure } from '../electron/scad-source.mjs'
+import { nameStdinSource, createScadSourceRenderer, formatScadFailure } from '../electron/scad-source.mjs'
 
 async function fixture(t, renderInput) {
   const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'forge3d-source-test-'))
@@ -79,4 +79,29 @@ test('empty native results fail explicitly instead of creating empty Assembly pa
   const f = await fixture(t, async () => ({ stlBuffer: Buffer.alloc(0) }))
   await assert.rejects(f.render({ code: 'cube(1);' }), /no STL geometry/)
   assert.equal(formatScadFailure(new Error('missing source')), 'missing source')
+})
+
+test('a saved document buffer is piped through stdin from its folder; unsaved buffers are not', async (t) => {
+  const seen = []
+  const f = await fixture(t, async (input, output, options) => {
+    seen.push(options)
+    await fs.writeFile(output, 'mesh')
+    return { stlBuffer: Buffer.from('mesh'), stdout: '', stderr: 'WARNING: x in file <stdin>, line 2' }
+  })
+  const sourcePath = path.join(f.dir, 'saved.scad')
+  await fs.writeFile(sourcePath, 'cube(1);')
+  const saved = await f.render({ code: 'import("part.stl");', sourcePath, sourceName: 'saved.scad' })
+  assert.equal(seen[0].stdinCode, 'import("part.stl");')
+  assert.equal(seen[0].cwd, path.dirname(sourcePath))
+  assert.equal(saved.stderr, 'WARNING: x in file saved.scad, line 2')
+
+  await f.render({ code: 'cube(2);' })
+  assert.equal('stdinCode' in seen[1], false, 'an unsaved buffer has no folder to resolve against')
+})
+
+test('stdin and scratch input names are replaced with the document name', () => {
+  assert.equal(nameStdinSource('ERROR: syntax error in file <stdin>, line 1', null, 'bracket.scad'),
+    'ERROR: syntax error in file bracket.scad, line 1')
+  assert.equal(nameStdinSource('in file /tmp/.forge3d-preview-1.scad', '/tmp/.forge3d-preview-1.scad', 'b.scad'), 'in file b.scad')
+  assert.equal(nameStdinSource(undefined, null, 'b.scad'), '')
 })
