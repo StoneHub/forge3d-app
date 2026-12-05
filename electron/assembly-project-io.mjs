@@ -50,14 +50,6 @@ export function viewportPositionsToStl(positions) {
   return buffer
 }
 
-async function hashFile(filePath) {
-  try {
-    return `sha256:${sha256(await fs.readFile(filePath))}`
-  } catch (_) {
-    return null
-  }
-}
-
 async function writeAtomically(filePath, content) {
   const tempPath = path.join(path.dirname(filePath), `.${path.basename(filePath)}.${randomUUID()}.tmp`)
   await fs.writeFile(tempPath, content)
@@ -88,28 +80,25 @@ export async function saveAssemblyProjectFile({ filePath, doc, meshes = {} }) {
   const parts = []
   for (const part of doc.parts || []) {
     const source = { ...part.source }
-    const sources = {}
     if (source.path) {
       const { value, portable } = toProjectPath(source.path, projectDir)
       if (!portable) nonPortable.push(source.path)
-      const hash = await hashFile(source.path)
-      if (hash) sources[value] = hash
       source.path = value
     }
 
-    const build = {}
-    if (Object.keys(sources).length) build.sources = sources
+    // Source hashes (build.sources) wait for stale detection, which must
+    // record them when the mesh is built, not when the project is saved.
+    let build = part.build
     const positions = meshes[part.id]
     if (positions && positions.length >= 9) {
       const stl = viewportPositionsToStl(positions)
       const key = sha256(stl)
       const cachePath = path.join(cacheDir, `${key}.stl`)
-      await fs.writeFile(cachePath, stl, { flag: 'wx' }).catch((err) => {
-        if (err.code !== 'EEXIST') throw err
-      })
-      build.lastGood = key
+      const cached = await fs.access(cachePath).then(() => true, () => false)
+      if (!cached) await writeAtomically(cachePath, stl)
+      build = { lastGood: key }
     }
-    parts.push(orderPart({ ...part, source, ...(Object.keys(build).length ? { build } : {}) }))
+    parts.push(orderPart({ ...part, source, build }))
   }
 
   const ordered = {

@@ -948,7 +948,8 @@ ipcMain.handle('assembly:saveProject', async (_event, payload = {}) => {
   if (!filePath) {
     const { canceled, filePath: chosenPath } = await dialog.showSaveDialog({
       title: 'Save Assembly',
-      defaultPath: suggestedName,
+      // A version 1 scene's project goes beside it, as the open message says.
+      defaultPath: typeof payload.filePath === 'string' ? path.join(path.dirname(payload.filePath), suggestedName) : suggestedName,
       filters: [{ name: 'Forge3D Assembly', extensions: ['forge3d'] }],
     })
     if (canceled || !chosenPath) return null

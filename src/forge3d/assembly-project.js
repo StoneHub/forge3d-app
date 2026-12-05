@@ -51,6 +51,15 @@ export function scadTransformToViewport(transform) {
 // Map the app's part sources to the file's source kinds. Anything whose
 // inputs were never recorded is marked `frozen`: it reopens from its cached
 // mesh but cannot be rebuilt.
+// The hole pick (viewport frame) and the cutter's OpenSCAD, kept so the
+// inspector still shows them after a round trip.
+function appData(metadata) {
+  return {
+    ...(metadata.hole ? { hole: metadata.hole } : {}),
+    ...(typeof metadata.scad === 'string' ? { scad: metadata.scad } : {}),
+  };
+}
+
 export function partSourceToProject(part) {
   const source = part.source || {};
   const metadata = part.metadata || {};
@@ -58,8 +67,8 @@ export function partSourceToProject(part) {
     case 'active-render':
       if (source.filePath) return { kind: 'scad', path: source.filePath, origin: 'design' };
       return typeof source.code === 'string'
-        ? { kind: 'inline-scad', code: source.code, origin: 'design' }
-        : { kind: 'inline-scad', code: null, origin: 'design', frozen: true };
+        ? { kind: 'inline-scad', code: source.code, origin: 'unsaved' }
+        : { kind: 'inline-scad', code: null, origin: 'unsaved', frozen: true };
     case 'scad-file':
       return source.filePath ? { kind: 'scad', path: source.filePath } : { kind: 'scad', path: null, frozen: true };
     case 'stl-file':
@@ -68,10 +77,10 @@ export function partSourceToProject(part) {
       return { kind: 'inline-scad', code: typeof source.code === 'string' ? source.code : null, origin: 'mcp' };
     case 'derived':
       return Array.isArray(metadata.derivedFrom) && metadata.operation
-        ? { kind: 'derived', operation: metadata.operation, operands: [...metadata.derivedFrom] }
+        ? { kind: 'derived', operation: metadata.operation, operands: [...metadata.derivedFrom], ...appData(metadata) }
         : { kind: 'derived', operation: metadata.operation || null, operands: [], frozen: true };
     case 'hole':
-      return { kind: 'hole', ...(metadata.hole ? { hole: metadata.hole } : { frozen: true }) };
+      return { kind: 'hole', ...(metadata.hole ? appData(metadata) : { frozen: true }) };
     default:
       return { kind: source.kind || 'unknown', frozen: true };
   }
@@ -94,10 +103,10 @@ export function projectSourceToPart(projectSource = {}) {
     case 'derived':
       return {
         source: { kind: 'derived', filePath: null, ...frozen },
-        metadata: { derivedFrom: [...(projectSource.operands || [])], operation: projectSource.operation || null },
+        metadata: { derivedFrom: [...(projectSource.operands || [])], operation: projectSource.operation || null, ...appData(projectSource) },
       };
     case 'hole':
-      return { source: { kind: 'hole', filePath: null, ...frozen }, metadata: projectSource.hole ? { hole: projectSource.hole } : {} };
+      return { source: { kind: 'hole', filePath: null, ...frozen }, metadata: appData(projectSource) };
     default:
       return { source: { kind: projectSource.kind || 'unknown', filePath: null, frozen: true }, metadata: {} };
   }
@@ -108,7 +117,8 @@ function geometryPositions(geometry) {
 }
 
 // The document (absolute paths) plus each part's mesh, in viewport space, for
-// the main process to cache. `build` is kept from the file the scene came from.
+// the main process to cache. Parts that opened without a cached mesh are
+// written back exactly as they were read, so saving never drops them.
 export function buildAssemblyProject(assemblyScene = {}) {
   const parts = assemblyScene.parts || [];
   return {
@@ -124,7 +134,7 @@ export function buildAssemblyProject(assemblyScene = {}) {
         transform: viewportTransformToScad(part.transform),
         visible: part.visible !== false,
         locked: part.locked === true,
-      })),
+      })).concat(assemblyScene.unbuiltParts || []),
       measurements: [],
       snap: assemblyScene.snap || { enabled: true, translateStepMm: 1, rotateStepDeg: 15 },
     },
@@ -136,11 +146,11 @@ export function buildAssemblyProject(assemblyScene = {}) {
 // `meshes` mapping part id to binary STL bytes from the cache (or null).
 export function openAssemblyProject({ doc, meshes = {} }) {
   const parts = [];
-  const unavailable = [];
+  const unbuiltParts = [];
   for (const entry of doc?.parts || []) {
     const bytes = meshes[entry.id];
     if (!bytes || bytes.length === 0) {
-      unavailable.push(entry.name || entry.id);
+      unbuiltParts.push(entry);
       continue;
     }
     const { source, metadata } = projectSourceToPart(entry.source);
@@ -158,6 +168,7 @@ export function openAssemblyProject({ doc, meshes = {} }) {
   return {
     scene: {
       parts,
+      unbuiltParts,
       selectedPartId: parts[0]?.id || null,
       snap: {
         enabled: doc?.snap?.enabled !== false,
@@ -165,6 +176,6 @@ export function openAssemblyProject({ doc, meshes = {} }) {
         rotateStepDeg: Number(doc?.snap?.rotateStepDeg) > 0 ? Number(doc.snap.rotateStepDeg) : 15,
       },
     },
-    unavailable,
+    unavailable: unbuiltParts.map((entry) => entry.name || entry.id),
   };
 }

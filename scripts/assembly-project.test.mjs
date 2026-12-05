@@ -73,13 +73,15 @@ test('placements survive a round trip through the file frame', () => {
 test('every source kind maps to the file and back; unrecorded inputs are frozen', () => {
   const cases = [
     [{ kind: 'active-render', filePath: '/m/a.scad' }, {}, { kind: 'scad', path: '/m/a.scad', origin: 'design' }],
-    [{ kind: 'active-render', filePath: null, code: 'cube(1);' }, {}, { kind: 'inline-scad', code: 'cube(1);', origin: 'design' }],
-    [{ kind: 'active-render', filePath: null }, {}, { kind: 'inline-scad', code: null, origin: 'design', frozen: true }],
+    [{ kind: 'active-render', filePath: null, code: 'cube(1);' }, {}, { kind: 'inline-scad', code: 'cube(1);', origin: 'unsaved' }],
+    [{ kind: 'active-render', filePath: null }, {}, { kind: 'inline-scad', code: null, origin: 'unsaved', frozen: true }],
     [{ kind: 'scad-file', filePath: '/m/b.scad' }, {}, { kind: 'scad', path: '/m/b.scad' }],
     [{ kind: 'stl-file', filePath: '/m/c.stl' }, {}, { kind: 'stl', path: '/m/c.stl' }],
     [{ kind: 'mcp-openscad', code: 'sphere(2);' }, {}, { kind: 'inline-scad', code: 'sphere(2);', origin: 'mcp' }],
     [{ kind: 'derived', filePath: null }, { derivedFrom: ['a', 'b'], operation: 'subtract' }, { kind: 'derived', operation: 'subtract', operands: ['a', 'b'] }],
-    [{ kind: 'hole', filePath: null }, { hole: { diameter: 5 } }, { kind: 'hole', hole: { diameter: 5 } }],
+    [{ kind: 'hole', filePath: null }, { hole: { diameter: 5 }, scad: 'cylinder(d=5);' }, { kind: 'hole', hole: { diameter: 5 }, scad: 'cylinder(d=5);' }],
+    [{ kind: 'derived', filePath: null }, { derivedFrom: ['a', 'h'], operation: 'subtract', hole: { diameter: 5 }, scad: 'cylinder(d=5);' },
+      { kind: 'derived', operation: 'subtract', operands: ['a', 'h'], hole: { diameter: 5 }, scad: 'cylinder(d=5);' }],
   ];
   for (const [source, metadata, expected] of cases) {
     const projectSource = partSourceToProject({ source, metadata });
@@ -87,7 +89,7 @@ test('every source kind maps to the file and back; unrecorded inputs are frozen'
     const back = projectSourceToPart(projectSource);
     assert.equal(back.source.kind, source.kind, `${source.kind} kind round trip`);
     if (source.filePath) assert.equal(back.source.filePath, source.filePath);
-    if (metadata.derivedFrom) assert.deepEqual(back.metadata, metadata);
+    if (metadata.derivedFrom || metadata.hole) assert.deepEqual(back.metadata, metadata);
   }
 });
 
@@ -122,7 +124,7 @@ const boxes = (parts) => parts.map((part) => {
   return [...box.min.toArray(), ...box.max.toArray()];
 });
 
-test('save then open keeps every part where it was, with relative paths, hashes and a cache', async (t) => {
+test('save then open keeps every part where it was, with relative paths and a cache', async (t) => {
   const dir = await tempDir(t);
   await fs.mkdir(path.join(dir, 'proj', 'parts'), { recursive: true });
   await fs.mkdir(path.join(dir, 'shared'), { recursive: true });
@@ -152,7 +154,7 @@ test('save then open keeps every part where it was, with relative paths, hashes 
   assert.deepEqual(Object.keys(written.parts[0]), ['id', 'name', 'source', 'transform', 'visible', 'locked', 'build']);
   assert.deepEqual(written.parts[0].source, { kind: 'scad', path: 'parts/arm.scad', origin: 'design' });
   assert.deepEqual(written.parts[1].source, { kind: 'stl', path: '../shared/peg.stl' });
-  assert.match(written.parts[0].build.sources['parts/arm.scad'], /^sha256:[0-9a-f]{64}$/);
+  assert.deepEqual(Object.keys(written.parts[0].build), ['lastGood'], 'no source hashes until a build records them');
   assert.equal(await fs.readFile(path.join(dir, 'proj', CACHE_DIR_NAME, '.gitignore'), 'utf8'), '*\n');
   await fs.access(path.join(dir, 'proj', CACHE_DIR_NAME, `${written.parts[0].build.lastGood}.stl`));
 

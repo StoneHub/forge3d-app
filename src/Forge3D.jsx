@@ -991,7 +991,7 @@ export default function Forge3D() {
       if (payload.type === 'project') {
         const opened = openAssemblyProject({ doc: payload.doc, meshes: payload.meshes });
         nextScene = opened.scene;
-        if (opened.unavailable.length) notes.push(`${opened.unavailable.length} part${opened.unavailable.length === 1 ? ' has' : 's have'} no cached mesh yet`);
+        if (opened.unavailable.length) notes.push(`${opened.unavailable.length} part${opened.unavailable.length === 1 ? ' has' : 's have'} no cached mesh yet and ${opened.unavailable.length === 1 ? 'stays' : 'stay'} in the file: ${opened.unavailable.join(', ')}`);
         if (payload.missingSources?.length) notes.push(`missing source: ${payload.missingSources.join(', ')}`);
       } else {
         nextScene = deserializeAssemblyScene(JSON.parse(payload.content));

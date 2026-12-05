@@ -127,3 +127,29 @@ test('Open with nothing to report leaves the Console alone', async (t) => {
   assert.equal(state.status, 'Opened bench.forge3d');
   assert.deepEqual(state.logs, ['earlier output']);
 });
+
+test('a fresh clone without the cache opens, and Save keeps every part', async (t) => {
+  const dir = tempDir(t);
+  const filePath = path.join(dir, 'bench.forge3d');
+  const { assemblyScene } = scene(dir);
+  await saveAssemblyProjectFile({ filePath, ...buildAssemblyProject(assemblyScene) });
+  const before = JSON.parse(fs.readFileSync(filePath, 'utf8'));
+  fs.rmSync(path.join(dir, '.forge3d-cache'), { recursive: true });
+
+  const opened = harness({
+    forgeAPI: { openAssemblyScene: async () => ({ type: 'project', filePath, name: 'bench.forge3d', ...(await openAssemblyProjectFile(filePath)) }) },
+  });
+  await opened.env.open();
+  assert.equal(opened.state.status, 'Opened bench.forge3d (1 part has no cached mesh yet and stays in the file: arm.scad)');
+  assert.equal(opened.state.scene.parts.length, 0);
+
+  const saved = harness({
+    assemblyScene: { ...opened.state.scene, parts: [...scene(dir).assemblyScene.parts.map((part) => ({ ...part, id: 'peg' }))] },
+    assemblyScenePath: filePath,
+    forgeAPI: { saveAssemblyProject: ({ doc, meshes, filePath: target }) => saveAssemblyProjectFile({ filePath: target, doc, meshes }) },
+  });
+  await saved.env.save();
+  const after = JSON.parse(fs.readFileSync(filePath, 'utf8'));
+  assert.deepEqual(after.parts.map((part) => part.id), ['peg', 'arm']);
+  assert.deepEqual(after.parts[1], before.parts[0], 'the unbuilt part is written back unchanged');
+});
