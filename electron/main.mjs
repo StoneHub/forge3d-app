@@ -13,6 +13,7 @@ import { installMcpBridge } from './mcp-bridge.mjs'
 import { getAppIconPath, setDevelopmentDockIcon } from './app-icons.mjs'
 import { createTerminalSnapshotStore } from './terminal-snapshot.mjs'
 import { createDependencyWatcher, parseDependencyFile, selectWatchableDependencies } from './openscad-deps.mjs'
+import { PROJECT_EXTENSION, openAssemblyProjectFile, saveAssemblyProjectFile } from './assembly-project-io.mjs'
 
 // ── node-pty import (with fallback) ─────────────────────────────────────────
 let pty = null
@@ -913,36 +914,53 @@ ipcMain.handle('assembly:importPart', async (_event, options = {}) => {
   }
 })
 
+// Opens a .forge3d project, or a version 1 .forge3dscene.json scene.
 ipcMain.handle('assembly:openScene', async () => {
   const { canceled, filePaths } = await dialog.showOpenDialog({
-    title: 'Open Assembly Scene',
-    filters: [{ name: 'Forge3D Assembly Scene', extensions: ['json'] }],
+    title: 'Open Assembly',
+    filters: [
+      { name: 'Forge3D Assembly', extensions: ['forge3d', 'json'] },
+    ],
     properties: ['openFile'],
   })
 
   if (canceled || filePaths.length === 0) return null
 
   const filePath = filePaths[0]
+  if (path.extname(filePath).toLowerCase() === PROJECT_EXTENSION) {
+    const opened = await openAssemblyProjectFile(filePath)
+    if (opened.error) return { error: opened.error }
+    return { type: 'project', filePath, name: path.basename(filePath), ...opened }
+  }
   const content = await fs.readFile(filePath, 'utf8')
-  return { filePath, content, name: path.basename(filePath) }
+  return { type: 'scene-v1', filePath, content, name: path.basename(filePath) }
 })
 
-ipcMain.handle('assembly:saveScene', async (_event, payload = {}) => {
-  const { content = '', filePath: existingPath, suggestedName = 'assembly.forge3dscene.json' } = payload
-  let filePath = existingPath
+// Always writes a .forge3d project. A version 1 scene is never overwritten:
+// saving one asks where to put the new project file.
+ipcMain.handle('assembly:saveProject', async (_event, payload = {}) => {
+  const { doc, meshes = {}, suggestedName = `assembly${PROJECT_EXTENSION}` } = payload
+  if (!doc || !Array.isArray(doc.parts)) return { error: 'Nothing to save.' }
+  let filePath = typeof payload.filePath === 'string' && payload.filePath.toLowerCase().endsWith(PROJECT_EXTENSION)
+    ? payload.filePath
+    : null
 
   if (!filePath) {
     const { canceled, filePath: chosenPath } = await dialog.showSaveDialog({
-      title: 'Save Assembly Scene',
-      defaultPath: suggestedName,
-      filters: [{ name: 'Forge3D Assembly Scene', extensions: ['json'] }],
+      title: 'Save Assembly',
+      // A version 1 scene's project goes beside it, as the open message says.
+      defaultPath: typeof payload.filePath === 'string' ? path.join(path.dirname(payload.filePath), suggestedName) : suggestedName,
+      filters: [{ name: 'Forge3D Assembly', extensions: ['forge3d'] }],
     })
     if (canceled || !chosenPath) return null
-    filePath = chosenPath
+    filePath = chosenPath.toLowerCase().endsWith(PROJECT_EXTENSION) ? chosenPath : `${chosenPath}${PROJECT_EXTENSION}`
   }
 
-  await fs.writeFile(filePath, content, 'utf8')
-  return { filePath, name: path.basename(filePath) }
+  try {
+    return await saveAssemblyProjectFile({ filePath, doc, meshes })
+  } catch (err) {
+    return { error: err.message }
+  }
 })
 
 ipcMain.handle('viewport:saveCapture', async (_event, payload = {}) => {

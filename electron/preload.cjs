@@ -26,7 +26,7 @@ contextBridge.exposeInMainWorld('forgeAPI', {
   unwatchFile: () => ipcRenderer.invoke('file:unwatch'),
   importAssemblyPart: (options) => ipcRenderer.invoke('assembly:importPart', options),
   openAssemblyScene: () => ipcRenderer.invoke('assembly:openScene'),
-  saveAssemblyScene: (payload) => ipcRenderer.invoke('assembly:saveScene', payload),
+  saveAssemblyProject: (payload) => ipcRenderer.invoke('assembly:saveProject', payload),
 
   // Zoom controls
   getZoomFactor: () => ipcRenderer.invoke('zoom:get'),
