@@ -834,32 +834,39 @@ ipcMain.handle('dialog:saveFile', async (_event, payload = {}) => {
   return { filePath, name: path.basename(filePath) }
 })
 
+// Exports open beside the model they came from, not in the OS default folder.
+function exportDefaultPath(suggestedName, sourcePath) {
+  const name = path.basename(String(suggestedName || 'model'))
+  return typeof sourcePath === 'string' && path.isAbsolute(sourcePath)
+    ? path.join(path.dirname(sourcePath), name)
+    : name
+}
+
 ipcMain.handle('dialog:saveStlFile', async (_event, payload = {}) => {
-  const { content = '', filePath: existingPath, suggestedName = 'model.stl' } = payload
+  const { content = '', filePath: existingPath, suggestedName = 'model.stl', sourcePath } = payload
   let filePath = existingPath
 
   if (!filePath) {
     const { canceled, filePath: chosenPath } = await dialog.showSaveDialog({
       title: 'Export STL',
-      defaultPath: suggestedName,
+      defaultPath: exportDefaultPath(suggestedName, sourcePath),
       filters: [{ name: 'STL files', extensions: ['stl'] }],
     })
     if (canceled || !chosenPath) return null
     filePath = chosenPath
   }
 
+  // An export is not a document: it stays out of Recent Files.
   await fs.writeFile(filePath, content, 'utf8')
-  addRecentFile(filePath)
-  buildAppMenu()
   return { filePath, name: path.basename(filePath) }
 })
 
 ipcMain.handle('dialog:saveGcodeFile', async (_event, payload = {}) => {
-  const { content = '', suggestedName = 'model.gcode' } = payload
+  const { content = '', suggestedName = 'model.gcode', sourcePath } = payload
   if (typeof content !== 'string' || !content) throw new Error('No G-code to save.')
   const { canceled, filePath } = await dialog.showSaveDialog({
     title: 'Export GRBL G-code',
-    defaultPath: suggestedName,
+    defaultPath: exportDefaultPath(suggestedName, sourcePath),
     filters: [{ name: 'G-code files', extensions: ['gcode', 'nc', 'ngc'] }],
   })
   if (canceled || !filePath) return null

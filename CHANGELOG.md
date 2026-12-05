@@ -3,6 +3,9 @@
 ## Unreleased
 
 - GRBL G-code export for 2.5D parts. Pockets and rabbets are cleared, cut-outs are profiled through with holding tabs, and every pass is checked against the part before G-code is written. See [CNC G-code export](docs/cnc-gcode-export.md).
+- Editing an opened `.scad` file no longer shows a "Disk changed" banner when the file on disk has not changed. A real change on disk under unsaved edits still asks which version to keep.
+- STL and CNC G-code exports open the save dialog in the model's folder, and an exported STL is no longer added to Recent Files.
+- The toolbar's CNC export is now labelled "Export CNC G-code".
 
 ## 3.2.0 - 2026-10-22
 
