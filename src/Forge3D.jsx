@@ -1183,6 +1183,12 @@ export default function Forge3D() {
 
     const hasUnsavedLocalChanges = code !== savedCode;
     if (hasUnsavedLocalChanges) {
+      // The disk still holds what was last loaded or saved, so the only
+      // difference is the user's own unsaved edit. That is not a conflict.
+      if (snapshot.content === savedCode) {
+        setPendingExternalSnapshot(null);
+        return { reused: true, reason: 'disk-unchanged', snapshot };
+      }
       setPendingExternalSnapshot(snapshot);
       setComparisonCode(snapshot.content);
       setShowDiffEditor(true);
@@ -1211,6 +1217,11 @@ export default function Forge3D() {
     );
     return { applied: true, snapshot };
   }, [code, currentFileName, forgeAPI, queueAutoFitView, replaceCodeWithoutHistory, savedCode]);
+
+  // The watch effects read the latest callback through this ref, so typing
+  // does not re-arm the file watcher and re-read the file on every keystroke.
+  const loadFileSnapshotRef = useRef(loadFileSnapshot);
+  loadFileSnapshotRef.current = loadFileSnapshot;
 
   // ─── Native build (Electron → openscad.com IPC) ──────────────────────
   const runCode = useCallback(async (options = {}) => {
@@ -1717,12 +1728,12 @@ export default function Forge3D() {
     }
 
     Promise.resolve(forgeAPI.watchFile?.(currentFilePath)).catch(() => {});
-    loadFileSnapshot(currentFilePath, { quiet: true, reason: 'restore' }).catch(() => {});
+    loadFileSnapshotRef.current(currentFilePath, { quiet: true, reason: 'restore' }).catch(() => {});
 
     return () => {
       Promise.resolve(forgeAPI.unwatchFile?.()).catch(() => {});
     };
-  }, [currentFilePath, forgeAPI, loadFileSnapshot]);
+  }, [currentFilePath, forgeAPI]);
 
   useEffect(() => {
     const removeFileChangedListener = forgeAPI.onFileChanged?.((payload) => {
@@ -1731,13 +1742,13 @@ export default function Forge3D() {
         setStatusMessage(`File removed on disk: ${currentFileName}`);
         return;
       }
-      loadFileSnapshot(payload.filePath).catch(() => {});
+      loadFileSnapshotRef.current(payload.filePath).catch(() => {});
     });
 
     return () => {
       removeFileChangedListener?.();
     };
-  }, [currentFileName, currentFilePath, forgeAPI, loadFileSnapshot]);
+  }, [currentFileName, currentFilePath, forgeAPI]);
 
   // Watch every file the last render of this document read (include, use,
   // import, surface). An edit to any of them, often by an agent, rebuilds.
@@ -1993,7 +2004,7 @@ export default function Forge3D() {
       : currentFileName.replace(/\.scad$/i, '');
     try {
       const content = exportSceneToSTL(scene);
-      const saved = await forgeAPI.saveStlFile({ content, suggestedName: `${baseName}.stl` });
+      const saved = await forgeAPI.saveStlFile({ content, suggestedName: `${baseName}.stl`, sourcePath: (mode === 'assembly' ? assemblyScenePath : currentFilePath) || null });
       if (!saved) return;
       setStatusMessage(mode === 'assembly'
         ? `Exported combined assembly STL as ${saved.name || `${baseName}.stl`}`
@@ -2001,7 +2012,7 @@ export default function Forge3D() {
     } catch (error) {
       setStatusMessage(`STL export failed: ${error.message}`);
     }
-  }, [assemblyScenePath, currentFileName, forgeAPI, mode, scene]);
+  }, [assemblyScenePath, currentFileName, currentFilePath, forgeAPI, mode, scene]);
 
   const handleExportGcode = useCallback(async (settings) => {
     if (!scene) throw new Error('Build the model before exporting G-code.');
@@ -2011,11 +2022,11 @@ export default function Forge3D() {
     // Reuse the STL export path so G-code sees exactly the geometry an STL would.
     const { vertices } = parseSTL(exportSceneToSTL(scene));
     const { gcode, summary, warnings } = generateGrblGcode(vertices, settings, { title: baseName });
-    const saved = await forgeAPI.saveGcodeFile({ content: gcode, suggestedName: `${baseName}.gcode` });
+    const saved = await forgeAPI.saveGcodeFile({ content: gcode, suggestedName: `${baseName}.gcode`, sourcePath: (mode === 'assembly' ? assemblyScenePath : currentFilePath) || null });
     if (!saved) return { warnings, error: 'Export cancelled.' };
     setStatusMessage(`Exported G-code ${saved.name || `${baseName}.gcode`} (about ${Math.max(1, Math.round(summary.estimatedMinutes))} min)`);
     return { summary, warnings, savedName: saved.name || `${baseName}.gcode` };
-  }, [assemblyScenePath, currentFileName, forgeAPI, mode, scene]);
+  }, [assemblyScenePath, currentFileName, currentFilePath, forgeAPI, mode, scene]);
 
   const toggleBottomPanel = () => {
     if (bottomPanelCollapsed) {

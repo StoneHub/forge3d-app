@@ -89,7 +89,7 @@ export default function ForgeToolbar({
         <ToolbarButton colors={colors} icon={Icons.File} label="Open" onClick={onOpenFile} />
         <ToolbarButton colors={colors} icon={Icons.File} label="Save" onClick={onSaveFile} />
         <ToolbarButton colors={colors} icon={Icons.Grid} label={mode === 'assembly' ? 'Export Combined STL' : 'Export STL'} onClick={onExportStl} />
-        <ToolbarButton colors={colors} icon={Icons.Grid} label="Export G-code" onClick={onExportGcode} title="Export GRBL G-code for a CNC router (2.5D parts)" />
+        <ToolbarButton colors={colors} icon={Icons.Grid} label="Export CNC G-code" onClick={onExportGcode} title="Export GRBL G-code for a CNC router (2.5D parts)" />
         <ToolbarButton colors={colors} disabled={!canUndo} icon={Icons.Undo} label="Undo" onClick={onUndo} title="Ctrl/Cmd+Z" />
         <ToolbarButton colors={colors} disabled={!canRedo} icon={Icons.Redo} label="Redo" onClick={onRedo} title="Ctrl/Cmd+Shift+Z / Ctrl/Cmd+Y" />
       </div>
