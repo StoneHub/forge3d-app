@@ -1,7 +1,7 @@
 // LSP JSON-RPC client for the bundled OpenSCAD Language Server.
 // Sends textDocument/didOpen and didChange, receives publishDiagnostics.
 
-import { useEffect, useRef, useCallback } from 'react';
+import { useEffect, useRef, useCallback, useState } from 'react';
 import { requireForgeAPI } from './forge-api.js';
 
 let _msgId = 1;
@@ -15,11 +15,11 @@ function nextId() { return _msgId++; }
  */
 export function useLSP(code, filePath, onDiagnostics) {
   const forgeAPI = requireForgeAPI();
-  const initializedRef = useRef(false);
+  const initializeIdRef = useRef(null);
+  const [ready, setReady] = useState(false);
   const openedUriRef = useRef(null);
   const versionRef = useRef(0);
   const changeTimerRef = useRef(null);
-  const removeListenerRef = useRef(null);
 
   const send = useCallback((msg) => {
     try { forgeAPI.lspSend(msg); } catch (_) {}
@@ -31,33 +31,13 @@ export function useLSP(code, filePath, onDiagnostics) {
     return 'file:///untitled.scad';
   }, []);
 
-  // Initialize LSP once and register diagnostics listener
+  // Subscribe on each effect setup, but initialize the server only once.
   useEffect(() => {
-    if (initializedRef.current) return;
-    initializedRef.current = true;
-
-    // Send initialize request
-    send({
-      jsonrpc: '2.0',
-      id: nextId(),
-      method: 'initialize',
-      params: {
-        processId: null,
-        rootUri: null,
-        capabilities: {
-          textDocument: {
-            publishDiagnostics: { relatedInformation: false },
-          },
-        },
-      },
-    });
-
-    // Register for LSP messages
     const removeListener = forgeAPI.onLspReceive((msg) => {
       try {
-        // Handle initialize result
-        if (msg.id && msg.result?.capabilities) {
+        if (msg.id === initializeIdRef.current && msg.result?.capabilities) {
           send({ jsonrpc: '2.0', method: 'initialized', params: {} });
+          setReady(true);
         }
         // Handle diagnostics
         if (msg.method === 'textDocument/publishDiagnostics') {
@@ -89,16 +69,25 @@ export function useLSP(code, filePath, onDiagnostics) {
         }
       } catch (_) {}
     });
-    removeListenerRef.current = removeListener;
-
-    return () => {
-      removeListenerRef.current?.();
-    };
-  }, [forgeAPI, send]); // eslint-disable-line react-hooks/exhaustive-deps
+    if (initializeIdRef.current === null) {
+      initializeIdRef.current = nextId();
+      send({
+        jsonrpc: '2.0',
+        id: initializeIdRef.current,
+        method: 'initialize',
+        params: {
+          processId: null,
+          rootUri: null,
+          capabilities: { textDocument: { publishDiagnostics: { relatedInformation: false } } },
+        },
+      });
+    }
+    return removeListener;
+  }, [forgeAPI, onDiagnostics, send]);
 
   // Open / reopen document when filePath changes
   useEffect(() => {
-    if (!initializedRef.current) return;
+    if (!ready) return;
     const uri = getUri(filePath);
 
     if (openedUriRef.current && openedUriRef.current !== uri) {
@@ -125,11 +114,11 @@ export function useLSP(code, filePath, onDiagnostics) {
         },
       },
     });
-  }, [filePath]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [filePath, ready]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Send didChange on code edits (throttled 300ms)
   useEffect(() => {
-    if (!initializedRef.current) return;
+    if (!ready) return;
     if (!openedUriRef.current) return;
 
     clearTimeout(changeTimerRef.current);
@@ -149,5 +138,5 @@ export function useLSP(code, filePath, onDiagnostics) {
     }, 300);
 
     return () => clearTimeout(changeTimerRef.current);
-  }, [code, send]);
+  }, [code, filePath, ready, send]);
 }
