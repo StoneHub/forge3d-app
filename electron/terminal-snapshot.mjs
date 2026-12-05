@@ -7,7 +7,8 @@ const RESERVED_WINDOWS_NAMES = /^(con|prn|aux|nul|com\d|lpt\d)$/i
 
 // Turn a document name into a single safe file name on every platform.
 export function toSnapshotFileName(name) {
-  const base = path.basename(String(name || '').replace(/\\/g, '/'))
+  // posix: win32 basename would read a leading 'a:' as a drive letter
+  const base = path.posix.basename(String(name || '').replace(/\\/g, '/'))
   let stem = base.replace(/\.scad$/i, '')
     .replace(/[<>:"/\\|?*\u0000-\u001f]/g, '_')
     .replace(/[. ]+$/, '')
