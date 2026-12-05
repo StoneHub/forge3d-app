@@ -105,3 +105,22 @@ test('stdin and scratch input names are replaced with the document name', () => 
   assert.equal(nameStdinSource('in file /tmp/.forge3d-preview-1.scad', '/tmp/.forge3d-preview-1.scad', 'b.scad'), 'in file b.scad')
   assert.equal(nameStdinSource(undefined, null, 'b.scad'), '')
 })
+
+test('an unsaved buffer resolves relative paths from baseDir; a saved file ignores it', async (t) => {
+  const seen = []
+  const f = await fixture(t, async (input, output, options) => {
+    seen.push(options)
+    await fs.writeFile(output, 'mesh')
+    return { stlBuffer: Buffer.from('mesh'), stdout: '', stderr: '' }
+  })
+  const baseDir = path.join(f.dir, 'workspace')
+  await f.render({ code: 'import("peg.stl");', baseDir })
+  assert.equal(seen[0].cwd, baseDir)
+  assert.equal(seen[0].stdinCode, 'import("peg.stl");')
+  assert.equal('baseDir' in seen[0], false, 'baseDir is not forwarded to the native renderer')
+
+  const sourcePath = path.join(f.dir, 'saved.scad')
+  await fs.writeFile(sourcePath, 'cube(1);')
+  await f.render({ code: 'cube(2);', sourcePath, baseDir })
+  assert.equal(seen[1].cwd, path.dirname(sourcePath))
+})

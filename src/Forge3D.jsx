@@ -1572,7 +1572,7 @@ export default function Forge3D() {
         payload.command ? `OpenSCAD command: ${payload.command}` : null,
         payload.defineOverrides?.length ? `Render overrides: ${payload.defineOverrides.join(', ')}` : null,
         payload.inputPath ? `Debug source: ${payload.inputPath}` : null,
-        payload.cwd ? `Working directory: ${payload.cwd}` : null,
+        payload.cwd ? `Relative paths resolve from: ${payload.cwd}` : null,
       ].filter(Boolean);
       setBuildStatusDetail('Launching OpenSCAD...');
       replaceRenderLogs(renderTriggerRef.current ? [renderTriggerRef.current, ...introLogs] : introLogs);
