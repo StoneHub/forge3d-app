@@ -43,8 +43,8 @@ import {
   duplicateAssemblyPart,
   getAssemblyPartMetrics,
   serializeAssemblyGeometry,
-  serializeAssemblyScene,
 } from "./forge3d/assembly.js";
+import { buildAssemblyProject, openAssemblyProject } from "./forge3d/assembly-project.js";
 
 function getParentDirectory(filePath) {
   if (!filePath) return null;
@@ -773,7 +773,10 @@ export default function Forge3D() {
     const baseName = currentFileName.replace(/\.scad$/i, '') || 'Current Render';
     const nextPart = addAssemblyPart({
       name: baseName,
-      source: { kind: 'active-render', filePath: renderMeta.filePath || null, documentId: renderMeta.documentId },
+      // An unsaved design keeps its code so a saved project can reopen it as inline-scad.
+      source: renderMeta.filePath
+        ? { kind: 'active-render', filePath: renderMeta.filePath, documentId: renderMeta.documentId }
+        : { kind: 'active-render', filePath: null, documentId: renderMeta.documentId, code: renderMeta.sourceCode ?? null },
       geometry: createAssemblyGeometryFromDesignGeometry(geometry),
       centerOnAdd,
       switchMode,
@@ -952,15 +955,24 @@ export default function Forge3D() {
     }
 
     try {
-      const suggestedName = `${currentFileName.replace(/\.scad$/i, '') || 'assembly'}.forge3dscene.json`;
-      const saved = await forgeAPI.saveAssemblyScene({
-        content: JSON.stringify(serializeAssemblyScene(assemblyScene), null, 2),
+      const baseName = assemblyScenePath?.split(/[\\/]/).pop()?.replace(/(\.forge3dscene\.json|\.forge3d|\.json)$/i, '')
+        || currentFileName.replace(/\.scad$/i, '') || 'assembly';
+      const saved = await forgeAPI.saveAssemblyProject({
+        ...buildAssemblyProject(assemblyScene),
         filePath: assemblyScenePath,
-        suggestedName,
+        suggestedName: `${baseName}.forge3d`,
       });
       if (!saved) return;
+      if (saved.error) {
+        setStatusMessage(`Assembly save failed: ${saved.error}`);
+        return;
+      }
       setAssemblyScenePath(saved.filePath || null);
-      setStatusMessage(`Saved ${saved.name || suggestedName}`);
+      const savedMessage = saved.nonPortable?.length
+        ? `Saved ${saved.name}; ${saved.nonPortable.length} source path${saved.nonPortable.length === 1 ? ' is' : 's are'} on another drive, so the project won't move cleanly`
+        : `Saved ${saved.name}`;
+      setStatusMessage(savedMessage);
+      setResult((current) => ({ ...current, logs: [...(current.logs || []), savedMessage] }));
     } catch (error) {
       setStatusMessage(`Assembly save failed: ${error.message}`);
     }
@@ -970,8 +982,21 @@ export default function Forge3D() {
     try {
       const payload = await forgeAPI.openAssemblyScene();
       if (!payload) return;
-      const parsed = JSON.parse(payload.content);
-      const nextScene = deserializeAssemblyScene(parsed);
+      if (payload.error) {
+        setStatusMessage(`Assembly open failed: ${payload.error}`);
+        return;
+      }
+      const notes = [];
+      let nextScene;
+      if (payload.type === 'project') {
+        const opened = openAssemblyProject({ doc: payload.doc, meshes: payload.meshes });
+        nextScene = opened.scene;
+        if (opened.unavailable.length) notes.push(`${opened.unavailable.length} part${opened.unavailable.length === 1 ? ' has' : 's have'} no cached mesh yet`);
+        if (payload.missingSources?.length) notes.push(`missing source: ${payload.missingSources.join(', ')}`);
+      } else {
+        nextScene = deserializeAssemblyScene(JSON.parse(payload.content));
+        notes.push('version 1 scene; Save writes a .forge3d project beside it');
+      }
       replaceAssemblySceneWithoutHistory(nextScene);
       setAssemblyMeasurement(DEFAULT_ASSEMBLY_MEASUREMENT);
       setAssemblyScenePath(payload.filePath || null);
@@ -979,7 +1004,10 @@ export default function Forge3D() {
       setSidebarTab('assembly');
       setSidebarOpen(true);
       queueAssemblyFitView();
-      setStatusMessage(`Opened ${payload.name || 'assembly scene'}`);
+      const openedMessage = `Opened ${payload.name || 'assembly'}${notes.length ? ` (${notes.join('; ')})` : ''}`;
+      setStatusMessage(openedMessage);
+      // The status line is hidden once the Console has output, so log it there too.
+      if (notes.length) setResult((current) => ({ ...current, logs: [...(current.logs || []), openedMessage] }));
     } catch (error) {
       setStatusMessage(`Assembly open failed: ${error.message}`);
     }
@@ -1961,7 +1989,7 @@ export default function Forge3D() {
   const handleExportSTL = useCallback(async () => {
     if (!scene) return;
     const baseName = mode === 'assembly'
-      ? (assemblyScenePath?.split(/[\\/]/).pop()?.replace(/\.forge3dscene\.json$/i, '') || currentFileName.replace(/\.scad$/i, '') || 'assembly')
+      ? (assemblyScenePath?.split(/[\\/]/).pop()?.replace(/(\.forge3dscene\.json|\.forge3d)$/i, '') || currentFileName.replace(/\.scad$/i, '') || 'assembly')
       : currentFileName.replace(/\.scad$/i, '');
     try {
       const content = exportSceneToSTL(scene);
@@ -1978,7 +2006,7 @@ export default function Forge3D() {
   const handleExportGcode = useCallback(async (settings) => {
     if (!scene) throw new Error('Build the model before exporting G-code.');
     const baseName = mode === 'assembly'
-      ? (assemblyScenePath?.split(/[\\/]/).pop()?.replace(/\.forge3dscene\.json$/i, '') || currentFileName.replace(/\.scad$/i, '') || 'assembly')
+      ? (assemblyScenePath?.split(/[\\/]/).pop()?.replace(/(\.forge3dscene\.json|\.forge3d)$/i, '') || currentFileName.replace(/\.scad$/i, '') || 'assembly')
       : currentFileName.replace(/\.scad$/i, '');
     // Reuse the STL export path so G-code sees exactly the geometry an STL would.
     const { vertices } = parseSTL(exportSceneToSTL(scene));

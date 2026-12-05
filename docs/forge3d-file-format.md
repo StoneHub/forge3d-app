@@ -2,7 +2,7 @@
 
 A `.forge3d` file is a Forge3D **Assembly Project**: a list of parts, where each part comes from, and where it sits. It is JSON. Read and edit it with ordinary file tools. Forge3D watches the file and shows your edits live. The design record is [ADR 0001](adr/0001-assembly-project-file.md).
 
-> **Status:** format version 2 is accepted but not yet implemented in the app. Until a release ships it, Forge3D saves version 1 `*.forge3dscene.json` files, which store meshes and aren't meant for editing by hand.
+> **Status:** Forge3D saves and opens version 2 files. **Save Scene** writes a `.forge3d` file with relative paths, source hashes and a mesh cache, and **Open Scene** reads it back. Version 1 `*.forge3dscene.json` scenes still open; saving one writes a new `.forge3d` file and leaves the old file alone. Not built yet: watching the file for your edits, `params` and `profile`, automatic rebuilds, part status and the schema file. For now, Forge3D reads your edits when you open the file again, and every part reopens from its cached mesh. A `hole` part keeps its app data under `hole`, in the viewport's frame, and can't be edited by hand yet. A part whose inputs Forge3D never recorded is written with `"frozen": true`. It reopens from the cache but can't be rebuilt.
 
 ## The rules
 
