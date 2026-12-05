@@ -389,6 +389,7 @@ export default function Forge3D() {
   const [preferredShellId, setPreferredShellId] = useState(initialWorkspace.terminalPreferences?.preferredShellId || null);
   const [terminalManagerState] = useState(initialWorkspace.terminalManagerState || {});
   const [currentRenderMeta, setCurrentRenderMeta] = useState({ profileId: null, sourceCode: null });
+  const [renderDependencies, setRenderDependencies] = useState({ documentId: null, paths: [] });
   const appRef = useRef(null);
   const contentRef = useRef(null);
   const canvasRef = useRef(null);
@@ -572,6 +573,7 @@ export default function Forge3D() {
     setTerminalFocusToken((value) => value + 1);
   }, [expandBottomPanel]);
 
+  const renderTriggerRef = useRef(null);
   const replaceRenderLogs = useCallback((nextLogs) => {
     renderLogBufferRef.current = nextLogs;
     setResult((current) => ({
@@ -1193,12 +1195,16 @@ export default function Forge3D() {
     const requestId = `render-${Date.now()}-${id}`;
     renderRequestIdRef.current = requestId;
     currentBuildProfileRef.current = targetProfile;
-    renderLogBufferRef.current = [];
+    // `trigger` explains a rebuild the user didn't start, e.g. a library edit.
+    renderTriggerRef.current = options.trigger || null;
+    renderLogBufferRef.current = options.trigger ? [options.trigger] : [];
     buildStartRef.current = performance.now();
     setBuilding(true);
     setBuildElapsedMs(0);
     setBuildStatusDetail('Preparing render...');
-    setStatusMessage(`Rendering ${sourceName} (${targetProfile.label})...`);
+    setStatusMessage(options.trigger
+      ? `${options.trigger}: rendering ${sourceName} (${targetProfile.label})...`
+      : `Rendering ${sourceName} (${targetProfile.label})...`);
     setResult((current) => ({
       ...current,
       logs: [],
@@ -1262,6 +1268,8 @@ export default function Forge3D() {
         try {
           triangleCount = loadStlBytes(new Uint8Array(response.stl), elapsed);
           updateCurrentRenderMeta({ profileId: targetProfile.id, sourceCode, filePath: sourcePath, documentId, requestId });
+          // Kept across failed renders, so fixing a broken library still rebuilds.
+          setRenderDependencies({ documentId, paths: Array.isArray(response.dependencies) ? response.dependencies : [] });
         } catch (loadError) {
           latestRenderedGeometryRef.current = null;
           setStlGeometry(null);
@@ -1567,7 +1575,7 @@ export default function Forge3D() {
         payload.cwd ? `Working directory: ${payload.cwd}` : null,
       ].filter(Boolean);
       setBuildStatusDetail('Launching OpenSCAD...');
-      replaceRenderLogs(introLogs);
+      replaceRenderLogs(renderTriggerRef.current ? [renderTriggerRef.current, ...introLogs] : introLogs);
       return;
     }
 
@@ -1702,6 +1710,36 @@ export default function Forge3D() {
       removeFileChangedListener?.();
     };
   }, [currentFileName, currentFilePath, forgeAPI, loadFileSnapshot]);
+
+  // Watch every file the last render of this document read (include, use,
+  // import, surface). An edit to any of them, often by an agent, rebuilds.
+  const watchedDependencyPaths = renderDependencies.documentId === designDocumentIdRef.current
+    ? renderDependencies.paths
+    : [];
+  const watchedDependencyKey = watchedDependencyPaths.join('\n');
+  useEffect(() => {
+    if (!forgeAPI.watchDependencies) return undefined;
+    const paths = watchedDependencyKey ? watchedDependencyKey.split('\n') : [];
+    Promise.resolve(forgeAPI.watchDependencies(paths)).catch(() => {});
+    return undefined;
+  }, [forgeAPI, watchedDependencyKey]);
+
+  const dependencyRebuildRef = useRef(null);
+  dependencyRebuildRef.current = { autoRun, autoRunAllowed, runCode, code };
+  useEffect(() => {
+    const removeListener = forgeAPI.onDependencyChanged?.((payload) => {
+      if (!payload?.filePath) return;
+      const name = payload.filePath.split(/[\\/]/).pop();
+      const trigger = payload.exists === false ? `${name} was removed` : `${name} changed on disk`;
+      const latest = dependencyRebuildRef.current;
+      if (latest.autoRun && latest.autoRunAllowed && latest.code.trim()) {
+        latest.runCode({ trigger });
+      } else {
+        setStatusMessage(`${trigger}; Build to update the model`);
+      }
+    });
+    return () => removeListener?.();
+  }, [forgeAPI]);
 
   useEffect(() => {
     if (availableShells.length === 0) return;

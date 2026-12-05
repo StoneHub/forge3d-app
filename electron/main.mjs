@@ -12,6 +12,7 @@ import { isAllowedExternalUrl, isAllowedRendererNavigation } from './security.mj
 import { installMcpBridge } from './mcp-bridge.mjs'
 import { getAppIconPath, setDevelopmentDockIcon } from './app-icons.mjs'
 import { createTerminalSnapshotStore } from './terminal-snapshot.mjs'
+import { createDependencyWatcher, parseDependencyFile, selectWatchableDependencies } from './openscad-deps.mjs'
 
 // ── node-pty import (with fallback) ─────────────────────────────────────────
 let pty = null
@@ -526,9 +527,10 @@ function buildRenderPaths() {
   }
 }
 
-function buildRenderArgs(inputPath, outputPath, defineOverrides = []) {
+function buildRenderArgs(inputPath, outputPath, defineOverrides = [], dependencyPath = null) {
   return [
     ...defineOverrides.flatMap((entry) => ['-D', entry]),
+    ...(dependencyPath ? ['-d', dependencyPath] : []),
     '-o',
     outputPath,
     inputPath,
@@ -542,10 +544,10 @@ function getOpenScadResolution() {
   })
 }
 
-function buildRenderCommand(inputPath, outputPath, defineOverrides = [], launch = null) {
+function buildRenderCommand(inputPath, outputPath, defineOverrides = [], launch = null, dependencyPath = null) {
   const openscadLaunch = launch || getOpenScadResolution()
   const bin = openscadLaunch.command || 'openscad'
-  const renderedArgs = buildRenderArgs(inputPath, outputPath, defineOverrides)
+  const renderedArgs = buildRenderArgs(inputPath, outputPath, defineOverrides, dependencyPath)
     .map((entry) => `"${entry}"`)
     .join(' ')
   const prefixArgs = openscadLaunch.argsPrefix?.length
@@ -554,10 +556,10 @@ function buildRenderCommand(inputPath, outputPath, defineOverrides = [], launch 
   return `"${bin}"${prefixArgs} ${renderedArgs}`
 }
 
-function buildOpenScadSpawnArgs(launch, inputPath, outputPath, defineOverrides = []) {
+function buildOpenScadSpawnArgs(launch, inputPath, outputPath, defineOverrides = [], dependencyPath = null) {
   return [
     ...(launch.argsPrefix || []),
-    ...buildRenderArgs(inputPath, outputPath, defineOverrides),
+    ...buildRenderArgs(inputPath, outputPath, defineOverrides, dependencyPath),
   ]
 }
 
@@ -584,19 +586,22 @@ async function renderScadInput(inputPath, outputPath, { removeInput = false, cwd
   let stdout = ''
   let stderr = ''
   let renderSucceeded = false
+  // OpenSCAD lists every file it read (include, use, import, surface) here.
+  const dependencyPath = `${outputPath}.d`
 
   const cleanupArtifacts = async () => {
     if (removeInput && renderSucceeded) {
       await fs.unlink(inputPath).catch(() => {})
     }
     await fs.unlink(outputPath).catch(() => {})
+    await fs.unlink(dependencyPath).catch(() => {})
   }
 
   try {
     await ensureNativeToolUserFolders(env)
     const startedAt = Date.now()
     const openscadLaunch = getOpenScadResolution()
-    const command = buildRenderCommand(inputPath, outputPath, defineOverrides, openscadLaunch)
+    const command = buildRenderCommand(inputPath, outputPath, defineOverrides, openscadLaunch, dependencyPath)
     if (!openscadLaunch.command) {
       const err = new Error(openscadLaunch.message)
       err.code = 'ENOENT'
@@ -609,7 +614,7 @@ async function renderScadInput(inputPath, outputPath, { removeInput = false, cwd
     }
 
     return await new Promise((resolve, reject) => {
-      const spawnArgs = buildOpenScadSpawnArgs(openscadLaunch, inputPath, outputPath, defineOverrides)
+      const spawnArgs = buildOpenScadSpawnArgs(openscadLaunch, inputPath, outputPath, defineOverrides, dependencyPath)
       const child = spawn(openscadLaunch.command, spawnArgs, {
         cwd,
         env,
@@ -734,6 +739,7 @@ async function renderScadInput(inputPath, outputPath, { removeInput = false, cwd
           }
 
           const stlBuffer = await fs.readFile(outputPath)
+          const dependencies = parseDependencyFile(await fs.readFile(dependencyPath, 'utf8').catch(() => ''))
           renderSucceeded = true
           emitOpenScadProgress(webContents, {
             requestId,
@@ -747,6 +753,7 @@ async function renderScadInput(inputPath, outputPath, { removeInput = false, cwd
             stdout,
             stderr,
             command,
+            dependencies,
           })
         })
       })
@@ -1162,6 +1169,8 @@ ipcMain.handle('openscad:render', async (_event, { code, sourceName, sourcePath,
       stderr: renderResult.stderr,
       command: renderResult.command,
       elapsedMs: renderResult.elapsedMs,
+      // The open document has its own watcher; report everything else it read.
+      dependencies: selectWatchableDependencies(renderResult.dependencies, { exclude: [sourcePath] }),
     }
   } catch (err) {
     const msg = err.forgeMessage || formatScadFailure(err, { sourceName })
@@ -1191,6 +1200,21 @@ ipcMain.handle('openscad:cancel', async (_event, { requestId } = {}) => {
   } catch (err) {
     return { cancelled: false, reason: err.message }
   }
+})
+
+// ── Dependency watching ─────────────────────────────────────────────────────
+// Files the last render read (libraries, imported meshes). A change rebuilds
+// the model even though the open document itself did not change.
+const MAX_WATCHED_DEPENDENCIES = 500
+const dependencyWatcher = createDependencyWatcher({
+  onChange: (payload) => safeSendToWindow(mainWin, 'file:dependencyChanged', payload),
+})
+
+ipcMain.handle('deps:watch', (_event, paths) => {
+  const valid = Array.isArray(paths)
+    ? paths.filter((entry) => typeof entry === 'string' && path.isAbsolute(entry)).slice(0, MAX_WATCHED_DEPENDENCIES)
+    : []
+  return { watching: dependencyWatcher.set(valid) }
 })
 
 // ── Terminal PTY ────────────────────────────────────────────────────────────
@@ -1517,6 +1541,7 @@ app.on('window-all-closed', () => {
   stopWatchingFile()
   if (lspProcess) { lspProcess.kill(); lspProcess = null }
   if (ptyProcess) { ptyProcess.kill(); ptyProcess = null }
+  dependencyWatcher.close()
   if (process.platform !== 'darwin' || isMcpSession) app.quit()
 })
 
