@@ -15,6 +15,7 @@ npm-debug.log*
 .codex/
 .mcp.json
 .superpowers/
+__pycache__/
 
 /.firebase/
 /output/
