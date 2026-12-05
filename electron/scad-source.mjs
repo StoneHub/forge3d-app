@@ -21,7 +21,8 @@ export function nameStdinSource(text, inputPath, sourceName) {
 // Design buffers and source-file imports share the same native result contract.
 // Only generated inputs are disposable; imported source files are never removed.
 export function createScadSourceRenderer({ renderInput, createPaths }) {
-  return async function renderSource({ code, sourcePath = null, sourceName = 'Current buffer', ...options }) {
+  // baseDir: where relative paths resolve for a buffer with no file of its own.
+  return async function renderSource({ code, sourcePath = null, sourceName = 'Current buffer', baseDir = null, ...options }) {
     const isBuffer = typeof code === 'string'
     if (!isBuffer && !sourcePath) throw new Error('A SCAD source path or code buffer is required.')
     const paths = createPaths()
@@ -33,7 +34,9 @@ export function createScadSourceRenderer({ renderInput, createPaths }) {
     try {
       // The generated copy stays on disk for the debug-source action.
       if (isBuffer) await fs.writeFile(inputPath, code, 'utf8')
-      const cwd = sourcePath && !sourcePath.includes('.asar') ? path.dirname(sourcePath) : undefined
+      const cwd = sourcePath
+        ? (!sourcePath.includes('.asar') ? path.dirname(sourcePath) : undefined)
+        : (isBuffer && baseDir ? baseDir : undefined)
       const result = await renderInput(inputPath, outputPath, {
         ...options,
         cwd,

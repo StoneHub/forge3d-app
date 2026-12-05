@@ -1161,12 +1161,24 @@ ipcMain.handle('workspace:listFiles', async () => {
 })
 
 // ── Native OpenSCAD render ────────────────────────────────────────────────────
+// An unsaved model has no folder. Resolve its relative paths from the open
+// workspace, else from the folder its terminal opened in (where an agent
+// working in that terminal writes files). MCP sessions keep no such folder.
+function getUnsavedRenderBaseDir() {
+  if (isMcpSession) return null
+  const workspaceFolder = loadConfig().workspaceFolder
+  if (workspaceFolder && fsSync.existsSync(workspaceFolder)) return workspaceFolder
+  const snapshotDir = terminalSnapshots?.dir
+  return snapshotDir && fsSync.existsSync(snapshotDir) ? snapshotDir : null
+}
+
 ipcMain.handle('openscad:render', async (_event, { code, sourceName, sourcePath, requestId, defineOverrides } = {}) => {
   if (isMcpSession) mcpNativeRender = null
   try {
     const renderResult = await renderScadCode(code, {
       sourceName,
       sourcePath,
+      baseDir: sourcePath ? null : getUnsavedRenderBaseDir(),
       requestId: requestId || null,
       webContents: _event.sender,
       defineOverrides: Array.isArray(defineOverrides) ? defineOverrides.filter(Boolean) : [],
