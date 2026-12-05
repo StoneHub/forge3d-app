@@ -1,6 +1,6 @@
 # ADR 0001: The Assembly Project file
 
-- **Status:** Proposed, for review (2026-12-04)
+- **Status:** Accepted by Monroe, 2026-12-04
 - **Issue:** #10. Unblocks the rest of #17 and #11; part of #6.
 
 ## Context
@@ -19,7 +19,7 @@ Forge3D's first audience is someone who already knows OpenSCAD and works with co
 
 ### 1. One JSON file that never stores a mesh
 
-`<name>.forge3d.json`, with `"format": "forge3d.assembly"` and `"version": 2`. It holds:
+`<name>.forge3d`: JSON content under a Forge3D extension, with `"format": "forge3d.assembly"`, `"version": 2`, and a `"guide"` URL pointing to [the agent guide](../forge3d-file-format.md). Any agent that opens the file finds its instructions from the file itself. It holds:
 
 - references to source files;
 - the inputs used to build each part;
@@ -72,7 +72,7 @@ The cache is disposable and gitignored by default. On open, a part whose key mat
 
 ### 6. Placement is in OpenSCAD's frame
 
-`position` is in millimetres and `rotation` in degrees (XYZ Euler), both in OpenSCAD's Z-up frame. Version 1 stores the viewport's Y-up frame instead. Z-up means a transform from the file can be pasted straight into `translate()` and `rotate()`, and it's the frame an agent writing OpenSCAD already uses. The app converts at load and save; migration converts once.
+`position` is in millimetres and `rotation` in degrees, both in OpenSCAD's Z-up frame. `rotation` has the same meaning as OpenSCAD's `rotate([x, y, z])`: about the fixed X axis first, then Y, then Z. Version 1 instead stores the viewport's Y-up frame with Three.js `XYZ` Euler order, which composes the other way round. A part is `translate(position) rotate(rotation) scale(scale)` applied to its geometry, so a transform from the file can be pasted straight into OpenSCAD. It's also the frame an agent writing OpenSCAD already uses. The app converts at load and save; migration converts once, and a test checks the converted bounding boxes.
 
 ### 7. Each part has an explicit status
 
@@ -93,7 +93,7 @@ A `*.forge3dscene.json` version 1 file opens read-only-safe:
 - its stored mesh is seeded into the cache as last-good;
 - other parts become `inline-scad`, or `derived` with a `frozen` flag when their inputs weren't recorded.
 
-The first save writes a new `.forge3d.json` and leaves the version 1 file alone.
+The first save writes a new `.forge3d` file and leaves the version 1 file alone.
 
 ## Example
 
@@ -101,6 +101,7 @@ The first save writes a new `.forge3d.json` and leaves the version 1 file alone.
 {
   "format": "forge3d.assembly",
   "version": 2,
+  "guide": "https://github.com/StoneHub/forge3d-app/blob/main/docs/forge3d-file-format.md",
   "units": "mm",
   "parts": [
     {
@@ -140,13 +141,13 @@ The first save writes a new `.forge3d.json` and leaves the version 1 file alone.
 - Native OpenSCAD becomes required to rebuild SCAD and derived parts. STL-only projects open without it.
 - #17's remaining states (missing, stale, failed, last-good) and #11's question about derived results are answered here. #11 still has to move the boolean operation itself onto native OpenSCAD.
 
-## Open questions for review
+## Review decisions (Monroe, 2026-12-04)
 
-1. **Extension:** `.forge3d.json` (recommended: obvious to agents and editors) or a custom `.forge3d`?
-2. **Frame change:** store Z-up OpenSCAD coordinates (recommended), or keep version 1's Y-up viewport frame and avoid the conversion?
-3. **Auto-rebuild default for `stale` parts:** on (recommended for small projects) or off with a Rebuild button?
-4. **Cache:** gitignored by default (recommended), or committed by default for instant opens?
-5. **File watching:** should Forge3D watch the project file itself, so an agent's edit to placements shows live? This proposal assumes yes, as a follow-up after the format lands.
+1. **Extension:** a custom `.forge3d`, with Markdown instructions for agents. The content is still JSON. The guide is [`docs/forge3d-file-format.md`](../forge3d-file-format.md), and every file links to it through its `guide` field.
+2. **Frame:** placement is stored in OpenSCAD's Z-up frame, as proposed.
+3. **Auto-rebuild:** on by default for `stale` parts.
+4. **Cache:** `.forge3d-cache/` is gitignored by default.
+5. **Watching:** Forge3D watches the `.forge3d` file itself, so an agent's edits to placement or parameters show up live. Reloading follows the same rules as a `.scad` file. With no unsaved changes in the app it reloads; with unsaved changes it shows a diff and asks.
 
 ## Proof gates (from #10)
 
