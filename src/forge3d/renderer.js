@@ -7,8 +7,11 @@ import { getMaterialSwatch, getViewportBackgroundStops, normalizeRenderAppearanc
 import { getThemeColors } from './theme.js';
 import { getCameraFitDistance } from './camera-fit.js';
 import { createPrintBedOutline } from './print-bed.js';
+import { createSlicePreview, setSlicePreviewLayer, slicePlacement } from './slice-preview.js';
 
 const DEFAULT_CAMERA = { theta: 0.8, phi: 0.6, dist: 50, panX: 0, panY: 0, panZ: 0 };
+// Far enough back to see a whole printer bed; the camera's far plane is 2000.
+const MAX_CAMERA_DISTANCE = 1500;
 
 function createViewportBackgroundTexture(theme, appearance) {
   const canvas = document.createElement('canvas');
@@ -207,6 +210,9 @@ export function useThreeRenderer({
   measurement = null,
   holeTool = false,
   holePreview = null,
+  designPrintBed = null,
+  slicePreview = null,
+  viewInsetRight = 0,
   onSurfacePick,
   onSelectAssemblyPart,
   onAssemblyMeasurementPick,
@@ -220,7 +226,7 @@ export function useThreeRenderer({
   const latestRef = useRef({});
   const signalsRef = useRef({ reset: resetViewSignal, fit: fitViewSignal });
 
-  latestRef.current = { holeTool, onSurfacePick, mode, assemblyScene, selectedPartId, measurement, onAssemblyMeasurementPick, onSelectAssemblyPart, onUpdateAssemblyPartTransform };
+  latestRef.current = { viewInsetRight, holeTool, onSurfacePick, mode, assemblyScene, selectedPartId, measurement, onAssemblyMeasurementPick, onSelectAssemblyPart, onUpdateAssemblyPartTransform };
 
   useEffect(() => {
     const canvas = canvasRef.current;
@@ -271,6 +277,7 @@ export function useThreeRenderer({
       designRoot: new THREE.Group(),
       assemblyRoot: new THREE.Group(),
       printBedRoot: new THREE.Group(),
+      slicePreviewRoot: new THREE.Group(),
       selectionRoot: new THREE.Group(),
       gizmoRoot: new THREE.Group(),
       measureRoot: new THREE.Group(),
@@ -280,10 +287,10 @@ export function useThreeRenderer({
       frameId: null,
     };
     applyViewportAppearance(resources, theme, appearance);
-    [resources.grid, resources.axes, resources.printBedRoot, resources.selectionRoot, resources.gizmoRoot, resources.measureRoot, resources.dimRoot].forEach((item) => {
+    [resources.grid, resources.axes, resources.printBedRoot, resources.slicePreviewRoot, resources.selectionRoot, resources.gizmoRoot, resources.measureRoot, resources.dimRoot].forEach((item) => {
       item.userData.forgeExcludeFromExport = true;
     });
-    [resources.grid, resources.axes, resources.designRoot, resources.assemblyRoot, resources.printBedRoot, resources.selectionRoot, resources.gizmoRoot, resources.measureRoot, resources.dimRoot].forEach((item) => {
+    [resources.grid, resources.axes, resources.designRoot, resources.assemblyRoot, resources.printBedRoot, resources.slicePreviewRoot, resources.selectionRoot, resources.gizmoRoot, resources.measureRoot, resources.dimRoot].forEach((item) => {
       nextScene.add(item);
     });
     resourcesRef.current = resources;
@@ -398,7 +405,7 @@ export function useThreeRenderer({
     };
     const onWheel = (event) => {
       event.preventDefault();
-      cameraStateRef.current.dist = Math.max(3, Math.min(500, cameraStateRef.current.dist * (1 + event.deltaY * 0.001)));
+      cameraStateRef.current.dist = Math.max(3, Math.min(MAX_CAMERA_DISTANCE, cameraStateRef.current.dist * (1 + event.deltaY * 0.001)));
       updateCamera(camera, cameraStateRef.current);
     };
     const onContextMenu = (event) => {
@@ -408,9 +415,15 @@ export function useThreeRenderer({
       const width = Math.max(resizeTarget.clientWidth || canvas.clientWidth || 1, 1);
       const height = Math.max(resizeTarget.clientHeight || canvas.clientHeight || 1, 1);
       camera.aspect = width / height;
+      // A panel floating over the right edge: shift the picture left so the
+      // model sits in the part of the viewport that is still visible.
+      const inset = Math.max(0, Math.min(latestRef.current.viewInsetRight || 0, width * 0.6));
+      if (inset) camera.setViewOffset(width, height, inset / 2, 0, width, height);
+      else camera.clearViewOffset();
       camera.updateProjectionMatrix();
       renderer.setSize(width, height, false);
     };
+    resources.applyViewInset = onResize;
     canvas.addEventListener('mousedown', onMouseDown);
     window.addEventListener('mousemove', onMouseMove);
     window.addEventListener('mouseup', onMouseUp);
@@ -429,6 +442,7 @@ export function useThreeRenderer({
       clearOverlay(resources.measureRoot);
       clearOverlay(resources.dimRoot);
       clearOverlay(resources.printBedRoot);
+      clearOverlay(resources.slicePreviewRoot);
       renderer.dispose();
       envTexture.dispose();
       resources.background?.dispose?.();
@@ -454,6 +468,15 @@ export function useThreeRenderer({
     if (mode === 'assembly') {
       const bed = createPrintBedOutline(assemblyScene?.printBed, theme);
       if (bed) resources.printBedRoot.add(bed);
+    } else if (designPrintBed && stlGeometry) {
+      // The slicer centres the part on the bed, so draw the bed under the model.
+      const bed = createPrintBedOutline(designPrintBed, theme);
+      if (bed) {
+        if (!stlGeometry.boundingBox) stlGeometry.computeBoundingBox();
+        const [x, y, z] = slicePlacement(stlGeometry.boundingBox).bedOrigin;
+        bed.position.set(x, z, -y);
+        resources.printBedRoot.add(bed);
+      }
     }
     if (mode === 'design') {
       resources.designRoot.clear();
@@ -528,10 +551,35 @@ export function useThreeRenderer({
     if (shouldReset) updateCamera(resources.camera, cameraStateRef.current);
     if (shouldReset || shouldFit) {
       const fitBox = box?.clone() || new THREE.Box3();
-      if (mode === 'assembly' && resources.printBedRoot.children.length) fitBox.union(new THREE.Box3().setFromObject(resources.printBedRoot));
+      if (resources.printBedRoot.children.length) fitBox.union(new THREE.Box3().setFromObject(resources.printBedRoot));
       if (!fitBox.isEmpty()) frameBoundingBox(resources.camera, cameraStateRef.current, fitBox);
     }
-  }, [mode, viewSettings, stlGeometry, assemblyScene, selectedPartId, measurement, holeTool, holePreview, resetViewSignal, fitViewSignal, theme]);
+  }, [mode, viewSettings, stlGeometry, assemblyScene, selectedPartId, measurement, holeTool, holePreview, resetViewSignal, fitViewSignal, theme, designPrintBed]);
+
+  useEffect(() => { resourcesRef.current?.applyViewInset?.(); }, [scene, viewInsetRight]);
+
+  // Sliced layers: built once per slice, then the slider only moves the draw range.
+  const sliceToolpath = mode === 'design' ? slicePreview?.toolpath || null : null;
+  const sliceBedCenter = slicePreview?.bedCenter;
+  useEffect(() => {
+    const resources = resourcesRef.current;
+    if (!resources) return;
+    clearOverlay(resources.slicePreviewRoot);
+    if (!sliceToolpath || !stlGeometry) return;
+    if (!stlGeometry.boundingBox) stlGeometry.computeBoundingBox();
+    const lines = createSlicePreview(sliceToolpath, { modelBox: stlGeometry.boundingBox, bedCenter: sliceBedCenter });
+    if (lines) resources.slicePreviewRoot.add(lines);
+  }, [scene, sliceToolpath, sliceBedCenter, stlGeometry]);
+
+  useEffect(() => {
+    const resources = resourcesRef.current;
+    if (!resources) return;
+    resources.slicePreviewRoot.children.forEach((lines) => setSlicePreviewLayer(lines, slicePreview?.layer ?? Infinity));
+    // While layers are shown the solid model would hide them. Camera layer 1
+    // is never drawn, and the mesh stays "visible" so STL export still works.
+    const hideModel = Boolean(sliceToolpath && resources.slicePreviewRoot.children.length && !slicePreview?.showModel);
+    resources.designRoot.traverse((object) => object.layers.set(hideModel ? 1 : 0));
+  });
 
   return scene;
 }

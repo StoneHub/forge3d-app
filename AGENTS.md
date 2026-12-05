@@ -20,7 +20,7 @@ Direction:
 - **Three.js 0.170** — 3D viewport
 - **Electron 33** — desktop shell, preload bridge, native file I/O
 - **Native OpenSCAD (`openscad.com`)** — invoked through Electron IPC for real renders
-- **PrusaSlicer CLI** — (planned) slicing via `prusa-slicer-console.exe`
+- **PrusaSlicer CLI** — slicing with the copy the user installed, run as a separate process (never bundled: it is AGPL-3.0, Forge3D is MIT)
 
 ## Project Structure
 ```
@@ -34,6 +34,11 @@ src/
     editor.jsx          # Monaco-based editor component
     examples.js         # Built-in .scad example gallery
     exporter.js         # STL export (Three.js scene → STL text)
+    export-dialog.jsx   # One Export dialog: STL, 3D print, CNC G-code
+    print-profile.js    # Printers + slice settings (plain JSON)
+    slice-panel.jsx     # 3D print panel: settings, stats, layer slider
+    slice-preview.js    # Sliced layers as one THREE.LineSegments
+    use-slicer.js       # Slice state hook
     gcode-export.js     # 2.5D CAM planning + GRBL G-code (pure JS)
     cam-geometry.js     # Mesh sections, polygon offsets, clearance checks
     gcode-export-dialog.jsx # G-code settings dialog
@@ -53,6 +58,9 @@ src/
 electron/
   main.mjs              # Electron main process
   preload.cjs           # IPC bridge
+  slicer-bin.mjs        # Finds the installed PrusaSlicer
+  slicer-prusa.mjs      # PrusaSlicer adapter (config, run, stats)
+  gcode-toolpath.mjs    # G-code → per-layer line segments
 scripts/
   generate-start-previews.mjs # Regenerates start gallery thumbnails
 ```
@@ -96,15 +104,14 @@ See:
 - `docs/agent-ops.md` for practical Codex/Tavily operating notes
 
 ### Slicing: PrusaSlicer CLI
-Desktop builds will shell out to the locally installed PrusaSlicer for slicing.
+Export → 3D print slices the last Design render with the installed PrusaSlicer and draws the layers on the bed. See `docs/slicing.md`.
 
-## Local Tools Available on Dev Machine
-| Tool | Path | Notes |
-|------|------|-------|
-| OpenSCAD | `C:\Program Files\OpenSCAD\openscad.com` | v2021.01 |
-| PrusaSlicer | `C:\Program Files\Prusa3D\PrusaSlicer\prusa-slicer-console.exe` | CLI slicing |
-| LycheeSlicer | Desktop shortcut | SLA/resin (future) |
-| PrusaSlicer profiles | `%APPDATA%\PrusaSlicer\` | print/printer/filament configs |
+- `electron/slicer-bin.mjs` finds the binary: `FORGE3D_PRUSASLICER_BIN`, then the default install path for the platform, then `PATH`.
+- `electron/slicer-prusa.mjs` is the adapter (`{ id, name, detect, slice, openInApp }`). It writes the print profile as a config file and runs `--export-gcode --load <ini> --center <bed centre> --output <file> <stl>`. PrusaSlicer exits 0 even when it refuses a part, so success means the output file exists.
+- `electron/gcode-toolpath.mjs` parses the G-code into per-layer line segments (typed arrays). Slicer coordinates start at the bed's front-left corner.
+- `src/forge3d/print-profile.js` holds the printers and settings; `slice-preview.js`, `slice-panel.jsx` and `use-slicer.js` are the renderer side.
+- The slicer input is OpenSCAD's own STL from the last render, kept in the main process. The G-code never passes through the renderer; saving copies the file.
+- Public wording stays at "slices with your installed PrusaSlicer and previews the layers" until a real print has been made.
 
 ## Coding Conventions
 - Inline styles (no CSS files) — all styling in JSX

@@ -57,6 +57,19 @@ contextBridge.exposeInMainWorld('forgeAPI', {
     return () => ipcRenderer.removeListener('openscad:progress', handler)
   },
 
+  // Slicing with the installed PrusaSlicer (Electron-only)
+  detectSlicer: (options) => ipcRenderer.invoke('slicer:detect', options),
+  sliceModel: (payload) => ipcRenderer.invoke('slicer:slice', payload),
+  cancelSlice: () => ipcRenderer.invoke('slicer:cancel'),
+  saveSlicedGcode: (payload) => ipcRenderer.invoke('slicer:saveGcode', payload),
+  revealSavedGcode: () => ipcRenderer.invoke('slicer:revealSaved'),
+  openInSlicer: (payload) => ipcRenderer.invoke('slicer:openInApp', payload),
+  onSliceProgress: (cb) => {
+    const handler = (_event, payload) => cb(payload)
+    ipcRenderer.on('slicer:progress', handler)
+    return () => ipcRenderer.removeListener('slicer:progress', handler)
+  },
+
   // LSP bridge (Electron-only)
   lspSend: (msg) => ipcRenderer.send('lsp-send', msg),
   onLspReceive: (cb) => {

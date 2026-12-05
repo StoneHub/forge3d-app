@@ -1,6 +1,6 @@
 # Forge3D Workflow Design — Future Print Mode Guidance
 
-> Status: future-facing reference only. Assembly Mode is now the active post-build workflow priority; this document should not be treated as the current implementation target.
+> Status: future-facing reference only. A first slicing step shipped separately and is described in [slicing.md](slicing.md): Export, 3D print, in Design Mode. Assembly Mode is now the active post-build workflow priority; this document should not be treated as the current implementation target.
 
 ## Overview
 

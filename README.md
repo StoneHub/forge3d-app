@@ -16,7 +16,7 @@ Forge3D runs the OpenSCAD executable installed on your machine and shows the res
 
 It is a public example of Monroe's desktop product engineering alongside his Android, cloud, and automation work.
 
-Current workflow: write `.scad`, render, export STL, then send the file to your external slicer.
+Current workflow: write `.scad`, render, then export an STL or slice with your installed PrusaSlicer and preview the layers before saving G-code. See [Slicing](docs/slicing.md).
 
 ---
 
@@ -165,7 +165,8 @@ forge3d-app/
 - [x] GitHub Actions packaging for Windows, macOS, and Linux
 - [x] MIT license, public repo
 - [ ] Reference parts / assembly layer for loading a second `.scad` beside the active model
-- [ ] Print Mode — bed arrangement + PrusaSlicer integration
+- [x] Slice the Design model with an installed PrusaSlicer and preview the layers
+- [ ] Print Mode — bed arrangement of several parts, slicer profiles
 - [ ] Slicer settings embedded in `.scad` file as comment block
 - [ ] AI code generation (plain English → OpenSCAD)
 - [ ] Editor upgrades: LSP squiggles, find/replace, multi-cursor

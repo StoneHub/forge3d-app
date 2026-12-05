@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- 3D print export: Forge3D slices the built model with your installed PrusaSlicer and previews the layers. Choose a printer (Geeetech M1 or a generic 220 mm Marlin printer) and a short set of settings, slice, scrub through the layers on the bed with the print time and filament shown, then save the G-code or open the model in PrusaSlicer. Forge3D does not include a slicer; it runs the copy you install. The printer settings have not yet been proven by a real print. See [Slicing](docs/slicing.md).
+- One Export button at the right end of the toolbar opens a dialog with the three choices: STL file, 3D print and CNC G-code. It replaces the separate "Export STL" and "Export CNC G-code" buttons.
+- The viewport can zoom out far enough to see a whole printer bed.
 - GRBL G-code export for 2.5D parts. Pockets and rabbets are cleared, cut-outs are profiled through with holding tabs, and every pass is checked against the part before G-code is written. See [CNC G-code export](docs/cnc-gcode-export.md).
 - Editing an opened `.scad` file no longer shows a "Disk changed" banner when the file on disk has not changed. A real change on disk under unsaved edits still asks which version to keep.
 - STL and CNC G-code exports open the save dialog in the model's folder, and an exported STL is no longer added to Recent Files.
