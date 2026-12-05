@@ -6,7 +6,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { spawn } from 'node:child_process';
 import electron from 'electron';
-import { createServer } from 'vite';
+import { createServer, normalizePath } from 'vite';
 
 const repo = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 test('native CodeEditor detaches diff models before disposal under StrictMode', {
@@ -19,10 +19,12 @@ test('native CodeEditor detaches diff models before disposal under StrictMode', 
   try {
     await server.listen();
     const output = await new Promise((resolve, reject) => {
+      const env = { ...process.env, FORGE3D_EDITOR_TEST_PROFILE: profile,
+        FORGE3D_EDITOR_TEST_URL: 'http://127.0.0.1:5176/scripts/fixtures/editor-lifecycle/index.html' };
+      delete env.ELECTRON_RUN_AS_NODE;
       child = spawn(electron, [path.join(repo, 'scripts/fixtures/editor-lifecycle/electron.mjs')], {
         cwd: repo,
-        env: { ...process.env, ELECTRON_RUN_AS_NODE: '', FORGE3D_EDITOR_TEST_PROFILE: profile,
-          FORGE3D_EDITOR_TEST_URL: 'http://127.0.0.1:5176/scripts/fixtures/editor-lifecycle/index.html' },
+        env,
         stdio: ['ignore', 'pipe', 'pipe'],
       });
       let text = '';
@@ -32,7 +34,7 @@ test('native CodeEditor detaches diff models before disposal under StrictMode', 
         if (text.includes('FORGE3D_EDITOR_REFRESH_REQUEST') && !refreshSent) {
           refreshSent = true;
           const modulePath = '/src/forge3d/editor.jsx';
-          const module = server.moduleGraph.getModuleById(path.join(repo, modulePath.slice(1)));
+          const module = server.moduleGraph.getModuleById(normalizePath(path.join(repo, modulePath.slice(1))));
           assert.ok(module, 'the real CodeEditor module must be loaded for Fast Refresh');
           server.moduleGraph.invalidateModule(module);
           server.ws.send({ type: 'update', updates: [{ type: 'js-update', path: modulePath,
