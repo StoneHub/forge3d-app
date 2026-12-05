@@ -14,7 +14,8 @@ export function toSnapshotFileName(name) {
     .replace(/[. ]+$/, '')
     .trim()
   if (!stem || /^\.+$/.test(stem)) return DEFAULT_SNAPSHOT_NAME
-  if (RESERVED_WINDOWS_NAMES.test(stem)) stem = `_${stem}`
+  // Windows reserves these names with any extension too (CON.txt.scad).
+  if (RESERVED_WINDOWS_NAMES.test(stem.split('.')[0])) stem = `_${stem}`
   return `${stem.slice(0, 120)}.scad`
 }
 

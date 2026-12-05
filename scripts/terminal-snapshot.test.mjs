@@ -18,6 +18,8 @@ test('snapshot file names are single safe .scad names on every platform', () => 
   assert.equal(toSnapshotFileName('C:\\Users\\me\\part.SCAD'), 'part.scad');
   assert.equal(toSnapshotFileName('a:b*c?.scad'), 'a_b_c_.scad');
   assert.equal(toSnapshotFileName('CON'), '_CON.scad');
+  assert.equal(toSnapshotFileName('con.backup.scad'), '_con.backup.scad');
+  assert.equal(toSnapshotFileName('console.scad'), 'console.scad');
   assert.equal(toSnapshotFileName('trailing. '), 'trailing.scad');
   assert.equal(toSnapshotFileName(''), 'untitled.scad');
   assert.equal(toSnapshotFileName(null), 'untitled.scad');
