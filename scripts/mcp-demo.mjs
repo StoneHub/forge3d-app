@@ -20,7 +20,8 @@ const launcherIndex = process.argv.indexOf('--launcher');
 const launcher = launcherIndex >= 0 ? process.argv[launcherIndex + 1] : path.join(root, 'electron/mcp-server.mjs');
 if (!launcher || !path.isAbsolute(launcher)) throw new Error('--launcher requires an absolute MCP launcher path');
 await fs.mkdir(output, { recursive: true });
-const child = spawn(process.execPath, [launcher, ...appArgs], {
+const headlessArgs = process.argv.includes('--headless') ? ['--headless'] : [];
+const child = spawn(process.execPath, [launcher, ...appArgs, ...headlessArgs], {
   cwd: root, env: process.env, stdio: ['pipe', 'pipe', 'pipe'],
 });
 let sequence = 0, stderr = '', finished = false;
