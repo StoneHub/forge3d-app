@@ -2040,9 +2040,33 @@ export default function Forge3D() {
     setStatusMessage('Returned to Design Mode');
   }, []);
 
+  // An unsaved model has no folder, so the terminal opens in a session-owned
+  // folder holding a .scad copy of the code being rendered (or of the editor
+  // code when this document has not rendered yet).
+  const terminalSnapshotSourceCode = currentRenderMeta.sourceCode != null
+    && currentRenderMeta.documentId === designDocumentIdRef.current
+    ? currentRenderMeta.sourceCode
+    : null;
+  const latestCodeRef = useRef(code);
+  latestCodeRef.current = code;
+  const buildTerminalSnapshot = useCallback(() => {
+    if (projectWorkingDirectory) return undefined;
+    return {
+      name: currentFileName || DEFAULT_FILE_NAME,
+      code: terminalSnapshotSourceCode ?? latestCodeRef.current,
+    };
+  }, [currentFileName, projectWorkingDirectory, terminalSnapshotSourceCode]);
+
+  useEffect(() => {
+    const snapshot = buildTerminalSnapshot();
+    if (!snapshot || !forgeAPI.syncTerminalSnapshot) return;
+    Promise.resolve(forgeAPI.syncTerminalSnapshot(snapshot)).catch(() => {});
+  }, [buildTerminalSnapshot, forgeAPI]);
+
   const ensureTerminalSession = useCallback(async (options = {}) => {
     const payload = await forgeAPI.spawnTerminal({
       cwd: options.cwd || projectWorkingDirectory,
+      snapshot: options.cwd ? undefined : buildTerminalSnapshot(),
       shellId: preferredShellId || undefined,
     });
 
@@ -2063,11 +2087,12 @@ export default function Forge3D() {
     }
 
     return payload;
-  }, [forgeAPI, preferredShellId, projectWorkingDirectory]);
+  }, [buildTerminalSnapshot, forgeAPI, preferredShellId, projectWorkingDirectory]);
 
   const restartTerminalSession = useCallback(async (cwdOverride = null) => {
     const payload = await forgeAPI.restartTerminal({
       cwd: cwdOverride || projectWorkingDirectory,
+      snapshot: cwdOverride ? undefined : buildTerminalSnapshot(),
       shellId: preferredShellId || undefined,
     });
 
@@ -2085,7 +2110,7 @@ export default function Forge3D() {
     setTerminalResetToken((value) => value + 1);
     setStatusMessage(`Terminal restarted: ${payload.state?.shellLabel || 'shell'}`);
     return payload;
-  }, [forgeAPI, preferredShellId, projectWorkingDirectory]);
+  }, [buildTerminalSnapshot, forgeAPI, preferredShellId, projectWorkingDirectory]);
 
   const handleKillTerminal = useCallback(async () => {
     const state = await forgeAPI.killTerminal();
