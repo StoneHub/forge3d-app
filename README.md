@@ -24,7 +24,7 @@ Current workflow: write `.scad`, render, export STL, then send the file to your 
 
 - **Windows**, **macOS**, or **Linux**
 - **[OpenSCAD](https://openscad.org/downloads.html)** installed locally
-- **Node.js 22+** for the MCP companion; **Node.js 22+ and npm 10+** for source builds (neither is required by the installed GUI)
+- **Node.js 22+** for the MCP companion; **Node.js 22 and npm 10** for the CI-matching source build (neither is required by the installed GUI)
 
 Forge3D looks for OpenSCAD in common platform locations and on `PATH`. Set `FORGE3D_OPENSCAD_BIN` when your OpenSCAD executable lives somewhere custom.
 Set `FORGE3D_OPENSCAD_ARCH=x86_64` on macOS if a universal OpenSCAD build exposes an unstable native Apple Silicon renderer and you want Forge3D to force the Rosetta slice.
@@ -68,7 +68,9 @@ npm run build
 npm run capture:release-screenshot
 ```
 
-> **Build requirements:** Node.js 22, npm 10+, OpenSCAD, Python 3.x with `setuptools` (`pip install setuptools`), and native build tools for `node-pty`.
+> **Build requirements:** Node.js 22, npm 10, OpenSCAD, Python 3.x with `setuptools` where needed, and native build tools for `node-pty`.
+
+See the [Windows build and smoke test runbook](docs/BUILD-WINDOWS.md) for the CI-matching Node/npm toolchain, NSIS packaging, and native render/export check.
 
 ---
 
