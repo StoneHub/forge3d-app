@@ -14,6 +14,7 @@
 <link rel="apple-touch-icon" href="assets/icon-192.png">
 <link rel="stylesheet" href="styles.css">
 <script src="demos.js" defer></script>
+<script src="loops.js" defer></script>
 </head>
 <body>
 <header class="wrap top">
@@ -34,9 +35,15 @@
       <a class="button" href="https://github.com/StoneHub/forge3d-app/releases/tag/v3.2.0">Download the Mac preview</a>
       <a class="button ghost" href="https://github.com/StoneHub/forge3d-app">View source</a>
     </div>
-    <figure class="shot">
-      <img src="assets/forge3d-dimensions-demo.webp" width="1386" height="893" alt="Forge3D editor and 3D viewport showing a parametric tower with width, depth and height dimension brackets">
-      <figcaption>A parametric tower rendered through native OpenSCAD, with automatic dimension brackets.</figcaption>
+    <figure class="shot loop">
+      <div class="loop-frame">
+        <video width="1600" height="1000" muted loop playsinline controls preload="none" poster="assets/loops/code-to-model.jpg" aria-label="Forge3D editor and 3D viewport: OpenSCAD code renders a twisted vase with width, depth and height dimension brackets">
+          <source src="assets/loops/code-to-model.mp4" type="video/mp4">
+          <a href="assets/loops/code-to-model.mp4">Watch the clip (MP4)</a>
+        </video>
+        <button type="button" class="loop-toggle" hidden><span class="loop-state">Play</span><span class="visually-hidden"> animation: code to model</span></button>
+      </div>
+      <figcaption>OpenSCAD code typed into an empty file renders as a twisted vase with dimension brackets. Changing the twist and lobe count rebuilds it.</figcaption>
     </figure>
   </section>
 
