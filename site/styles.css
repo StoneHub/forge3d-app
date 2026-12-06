@@ -92,3 +92,4 @@ h3 { font-size: 1.05rem; margin: 0 0 6px; }
 .loop-toggle:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .loop-state::before { content: "\25B6\00A0"; content: "\25B6\00A0" / ""; }
 .loop-toggle[data-playing] .loop-state::before { content: "\2759\2759\00A0"; content: "\2759\2759\00A0" / ""; }
+#code-to-print .shot { max-width: 900px; }
