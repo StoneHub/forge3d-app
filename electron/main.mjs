@@ -14,6 +14,7 @@ import { getAppIconPath, setDevelopmentDockIcon } from './app-icons.mjs'
 import { createTerminalSnapshotStore } from './terminal-snapshot.mjs'
 import { createDependencyWatcher, parseDependencyFile, selectWatchableDependencies } from './openscad-deps.mjs'
 import { PROJECT_EXTENSION, openAssemblyProjectFile, saveAssemblyProjectFile } from './assembly-project-io.mjs'
+import { prusaSlicerAdapter } from './slicer-prusa.mjs'
 
 // ── node-pty import (with fallback) ─────────────────────────────────────────
 let pty = null
@@ -1215,6 +1216,8 @@ ipcMain.handle('openscad:render', async (_event, { code, sourceName, sourcePath,
       defineOverrides: Array.isArray(defineOverrides) ? defineOverrides.filter(Boolean) : [],
     })
     if (isMcpSession) mcpNativeRender = { requestId, stlBuffer: renderResult.stlBuffer }
+    // The slicer reads this STL: OpenSCAD's own output, not a scene re-export.
+    lastDesignRender = { requestId: requestId || null, stlBuffer: renderResult.stlBuffer, sourceName: sourceName || 'model.scad' }
     // Return as a plain array so it survives IPC serialization
     return {
       stl: Array.from(renderResult.stlBuffer),
@@ -1236,6 +1239,126 @@ ipcMain.handle('openscad:render', async (_event, { code, sourceName, sourcePath,
       debugSourcePath: err.debugSourcePath || null,
       elapsedMs: err.elapsedMs || null,
     }
+  }
+})
+
+// ── Slicing (the user's installed PrusaSlicer, run as a separate process) ────
+let lastDesignRender = null
+let slicerLaunch = null
+let activeSlice = null
+let lastSlice = null
+
+function getSlicerLaunch({ refresh = false } = {}) {
+  if (refresh || !slicerLaunch?.command) {
+    slicerLaunch = prusaSlicerAdapter.detect({ env: process.env, platform: process.platform })
+  }
+  return slicerLaunch
+}
+
+function getSliceWorkDir() {
+  const dir = path.join(app.getPath('temp'), 'forge3d-slice-cache')
+  fsSync.mkdirSync(dir, { recursive: true })
+  return dir
+}
+
+async function writeSliceInputStl(requestId) {
+  if (!lastDesignRender?.stlBuffer?.length) throw new Error('Build the model before slicing.')
+  if (requestId && lastDesignRender.requestId && lastDesignRender.requestId !== requestId) {
+    throw new Error('The model changed since the last build. Build it again, then slice.')
+  }
+  const baseName = path.basename(lastDesignRender.sourceName).replace(/\.scad$/i, '').replace(/[^\w.-]+/g, '_') || 'model'
+  const stlPath = path.join(getSliceWorkDir(), `${baseName}.stl`)
+  await fs.writeFile(stlPath, lastDesignRender.stlBuffer)
+  return { stlPath, baseName }
+}
+
+ipcMain.handle('slicer:detect', async (_event, { refresh = false } = {}) => {
+  const launch = getSlicerLaunch({ refresh })
+  return {
+    id: prusaSlicerAdapter.id,
+    name: prusaSlicerAdapter.name,
+    found: Boolean(launch.command),
+    path: launch.command || null,
+    version: launch.version || null,
+    message: launch.message || null,
+  }
+})
+
+ipcMain.handle('slicer:slice', async (event, { requestId = null, profile = {} } = {}) => {
+  activeSlice?.cancel?.()
+  const session = { cancel: null }
+  activeSlice = session
+  try {
+    const launch = getSlicerLaunch()
+    if (!launch.command) return { error: launch.message || 'PrusaSlicer not found.', notFound: true }
+    const { stlPath, baseName } = await writeSliceInputStl(requestId)
+    const result = await prusaSlicerAdapter.slice({
+      launch,
+      profile,
+      stlPath,
+      workDir: getSliceWorkDir(),
+      env: buildStableChildProcessEnv(),
+      onChild: ({ cancel }) => { session.cancel = cancel },
+      onProgress: (progress) => {
+        if (!event.sender.isDestroyed()) event.sender.send('slicer:progress', progress)
+      },
+    })
+    lastSlice = { gcodePath: result.gcodePath, baseName, savedPath: null }
+    return {
+      ok: true,
+      stats: result.stats,
+      toolpath: result.toolpath,
+      warnings: result.warnings,
+      bed: result.bed,
+      bedCenter: result.bedCenter,
+      gcodeBytes: result.gcodeBytes,
+      command: result.command,
+      elapsedMs: result.elapsedMs,
+      slicerVersion: launch.version || null,
+    }
+  } catch (err) {
+    return { error: err.message || String(err), cancelled: Boolean(err.cancelled), command: err.command || null }
+  } finally {
+    if (activeSlice === session) activeSlice = null
+  }
+})
+
+ipcMain.handle('slicer:cancel', async () => {
+  if (!activeSlice?.cancel) return false
+  activeSlice.cancel()
+  return true
+})
+
+// Copies the sliced file; the G-code never passes through the renderer.
+ipcMain.handle('slicer:saveGcode', async (_event, { suggestedName, sourcePath } = {}) => {
+  if (!lastSlice?.gcodePath || !fsSync.existsSync(lastSlice.gcodePath)) throw new Error('Slice the model before saving G-code.')
+  const { canceled, filePath } = await dialog.showSaveDialog({
+    title: 'Save print G-code',
+    defaultPath: exportDefaultPath(suggestedName || `${lastSlice.baseName}.gcode`, sourcePath),
+    filters: [{ name: 'G-code files', extensions: ['gcode'] }],
+  })
+  if (canceled || !filePath) return null
+  await fs.copyFile(lastSlice.gcodePath, filePath)
+  lastSlice.savedPath = filePath
+  return { filePath, name: path.basename(filePath) }
+})
+
+// Only ever reveals the file the last save wrote.
+ipcMain.handle('slicer:revealSaved', async () => {
+  if (!lastSlice?.savedPath || !fsSync.existsSync(lastSlice.savedPath)) return false
+  shell.showItemInFolder(lastSlice.savedPath)
+  return true
+})
+
+ipcMain.handle('slicer:openInApp', async (_event, { requestId = null } = {}) => {
+  try {
+    const launch = getSlicerLaunch()
+    if (!launch.command) return { error: launch.message || 'PrusaSlicer not found.', notFound: true }
+    const { stlPath } = await writeSliceInputStl(requestId)
+    prusaSlicerAdapter.openInApp({ launch, stlPath })
+    return { ok: true }
+  } catch (err) {
+    return { error: err.message || String(err) }
   }
 })
 
@@ -1609,6 +1732,7 @@ app.on('will-quit', () => {
 })
 
 app.on('before-quit', () => {
+  activeSlice?.cancel?.()
   if (isMcpSession && activeOpenScadRender) {
     activeOpenScadRender.cancelled = true
     activeOpenScadRender.child.kill()

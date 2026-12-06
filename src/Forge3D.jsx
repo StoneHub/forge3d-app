@@ -7,6 +7,9 @@ import { useState, useEffect, useRef, useCallback, useMemo } from "react";
 import * as THREE from "three";
 import Icons from "./forge3d/icons.jsx";
 import { useThreeRenderer } from "./forge3d/renderer.js";
+import { useSlicer } from "./forge3d/use-slicer.js";
+import SlicePanel, { SLICE_PANEL_WIDTH } from "./forge3d/slice-panel.jsx";
+import ExportDialog from "./forge3d/export-dialog.jsx";
 import { DEFAULT_FILE_NAME, getDefaultWorkspace, loadWorkspace, saveWorkspace } from "./forge3d/workspace.js";
 import { CodeEditor } from "./forge3d/editor.jsx";
 import { extractOpenScadSymbols } from "./forge3d/editor-language.js";
@@ -398,6 +401,8 @@ export default function Forge3D() {
   const editorRef = useRef(null);
   const [isDraggingFile, setIsDraggingFile] = useState(false);
   const [gcodeDialogOpen, setGcodeDialogOpen] = useState(false);
+  const [exportDialogOpen, setExportDialogOpen] = useState(false);
+  const [slicePanelOpen, setSlicePanelOpen] = useState(false);
   const [stlGeometry, setStlGeometry] = useState(null);
   const [mode, setMode] = useState('design');
   const [assemblyScenePath, setAssemblyScenePath] = useState(null);
@@ -1943,6 +1948,23 @@ export default function Forge3D() {
   }, [ACTIVITY_RAIL_WIDTH, MAX_SIDEBAR_WIDTH, MIN_BOTTOM_PANEL_HEIGHT, MIN_EDITOR_WIDTH, MIN_SIDEBAR_WIDTH, MIN_VIEWPORT_WIDTH, sidebarOpen, sidebarWidth]);
 
   // ─── Three.js scene ───────────────────────────────────────────────────
+  const sliceViewOpen = slicePanelOpen && mode === 'design';
+  const slicer = useSlicer({
+    forgeAPI,
+    stlGeometry,
+    renderRequestId: currentRenderMeta.requestId,
+    fileName: currentFileName,
+    filePath: currentFilePath,
+    open: sliceViewOpen,
+    onStatus: setStatusMessage,
+  });
+  // Opening or closing the print view changes what has to fit: the bed comes and goes.
+  const sliceViewFitRef = useRef(false);
+  useEffect(() => {
+    if (!sliceViewFitRef.current) { sliceViewFitRef.current = true; return; }
+    setFitViewSignal((value) => value + 1);
+  }, [sliceViewOpen, slicer.profile.printerId]);
+
   const scene = useThreeRenderer({
     canvasRef,
     mode,
@@ -1956,6 +1978,9 @@ export default function Forge3D() {
     measurement: assemblyMeasurement,
     holeTool,
     holePreview,
+    designPrintBed: slicer.bed,
+    viewInsetRight: sliceViewOpen ? SLICE_PANEL_WIDTH + 28 : 0,
+    slicePreview: slicer.preview,
     onSurfacePick: handleSurfacePick,
     onAssemblyMeasurementPick: handleAssemblyMeasurementPick,
     onSelectAssemblyPart: selectAssemblyPart,
@@ -2429,6 +2454,25 @@ export default function Forge3D() {
       />
 
       {/* ── Toolbar ── */}
+      <ExportDialog
+        colors={colors}
+        mode={mode}
+        open={exportDialogOpen}
+        onClose={() => setExportDialogOpen(false)}
+        onExportStl={handleExportSTL}
+        onExportCncGcode={() => setGcodeDialogOpen(true)}
+        onPrint={() => setSlicePanelOpen(true)}
+      />
+      {sliceViewOpen && (
+        <SlicePanel
+          colors={colors}
+          hasModel={!!stlGeometry}
+          isQuickRender={currentRenderMeta.profileId === 'quick'}
+          onClose={() => setSlicePanelOpen(false)}
+          onOpenUrl={handleOpenExternalDoc}
+          slicerState={slicer}
+        />
+      )}
       <ForgeToolbar
         autoRun={autoRun}
         assemblyActionLabel={!hasCurrentRenderableGeometry
@@ -2445,8 +2489,7 @@ export default function Forge3D() {
         onAutoRunChange={setAutoRun}
         onCancelBuild={cancelBuild}
         onEnterAssemblyMode={enterAssemblyMode}
-        onExportGcode={() => setGcodeDialogOpen(true)}
-        onExportStl={handleExportSTL}
+        onExport={() => setExportDialogOpen(true)}
         onNewFile={resetWorkspace}
         onOpenFile={openFile}
         onRedo={mode === 'assembly' ? redoAssemblyScene : redoCode}

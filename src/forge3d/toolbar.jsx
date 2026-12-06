@@ -59,8 +59,7 @@ export default function ForgeToolbar({
   onAutoRunChange,
   onCancelBuild,
   onEnterAssemblyMode,
-  onExportGcode,
-  onExportStl,
+  onExport,
   onNewFile,
   onOpenFile,
   onRedo,
@@ -88,8 +87,6 @@ export default function ForgeToolbar({
         <ToolbarButton colors={colors} icon={Icons.File} label="New" onClick={onNewFile} />
         <ToolbarButton colors={colors} icon={Icons.File} label="Open" onClick={onOpenFile} />
         <ToolbarButton colors={colors} icon={Icons.File} label="Save" onClick={onSaveFile} />
-        <ToolbarButton colors={colors} icon={Icons.Grid} label={mode === 'assembly' ? 'Export Combined STL' : 'Export STL'} onClick={onExportStl} />
-        <ToolbarButton colors={colors} icon={Icons.Grid} label="Export CNC G-code" onClick={onExportGcode} title="Export GRBL G-code for a CNC router (2.5D parts)" />
         <ToolbarButton colors={colors} disabled={!canUndo} icon={Icons.Undo} label="Undo" onClick={onUndo} title="Ctrl/Cmd+Z" />
         <ToolbarButton colors={colors} disabled={!canRedo} icon={Icons.Redo} label="Redo" onClick={onRedo} title="Ctrl/Cmd+Shift+Z / Ctrl/Cmd+Y" />
       </div>
@@ -154,6 +151,8 @@ export default function ForgeToolbar({
             <input type='checkbox' checked={autoRun} onChange={(event) => onAutoRunChange(event.target.checked)} style={{ accentColor: colors.accent, WebkitAppRegion: 'no-drag' }} />Auto
           </label>
         )}
+        <div style={{ height: '20px', width: '1px', background: colors.border }} />
+        <button onClick={onExport} title="Export an STL, slice for 3D printing, or write CNC G-code" style={{ background: `${colors.bgDarker}cc`, border: `1px solid ${colors.accent}`, color: colors.textSoft, padding: '5px 12px', borderRadius: '6px', cursor: 'pointer', display: 'flex', alignItems: 'center', gap: '5px', fontSize: '12px', fontWeight: 700, whiteSpace: 'nowrap', WebkitAppRegion: 'no-drag' }}><Icons.Grid /> Export</button>
       </div>
     </div>
   );
