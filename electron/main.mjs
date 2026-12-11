@@ -20,9 +20,10 @@ import { resolveLspBin } from './lsp-bin.mjs'
 const __dirname = path.dirname(fileURLToPath(import.meta.url))
 const isDev = !app.isPackaged
 const isMcpSession = process.env.FORGE3D_MCP_CHILD === '1' && typeof process.send === 'function'
-// Headless MCP: the window never shows or takes focus, but still draws, so
-// viewport capture keeps working while someone uses the computer.
+// Headless window (MCP or screenshot capture): never shows or takes focus,
+// but still draws so capturePage / viewport capture works unobtrusively.
 const isMcpHeadless = isMcpSession && process.env.FORGE3D_MCP_HEADLESS === '1'
+const isHeadlessWindow = isMcpHeadless || process.env.FORGE3D_HEADLESS === '1'
 const mcpSessionRoot = isMcpSession ? fsSync.mkdtempSync(path.join(os.tmpdir(), 'forge3d-mcp-')) : null
 if (isMcpSession) app.setPath('userData', path.join(mcpSessionRoot, 'profile'))
 if (isDev && !isMcpSession) await import('@dev-feedback/electron/register')
@@ -455,17 +456,17 @@ function createWindow() {
     minWidth: 900,
     minHeight: 600,
     title: 'Forge3D',
-    backgroundColor: '#13141f',
+    backgroundColor: '#101215',
     icon: windowIcon,
     autoHideMenuBar: true,
-    ...(isMcpHeadless ? { show: false, paintWhenInitiallyHidden: true } : {}),
+    ...(isHeadlessWindow ? { show: false, paintWhenInitiallyHidden: true } : {}),
     ...(process.platform === 'win32'
       ? {
           titleBarStyle: 'hidden',
           titleBarOverlay: {
-            color: '#1e1f30',
-            symbolColor: '#c7cbda',
-            height: 42,
+            color: '#16181e',
+            symbolColor: '#9299a8',
+            height: 40,
           },
         }
       : {}),
@@ -474,7 +475,7 @@ function createWindow() {
       contextIsolation: true,
       preload: path.join(__dirname, 'preload.cjs'),
       // A hidden window is otherwise throttled and stops animation frames.
-      ...(isMcpHeadless ? { backgroundThrottling: false } : {}),
+      ...(isHeadlessWindow ? { backgroundThrottling: false } : {}),
     },
   })
 
@@ -1439,7 +1440,7 @@ ipcMain.handle('deps:watch', (_event, paths) => {
 // ── App lifecycle ─────────────────────────────────────────────────────────────
 app.whenReady().then(async () => {
   // No Dock icon and no activation on macOS: the session never takes focus.
-  if (isMcpHeadless && process.platform === 'darwin') app.setActivationPolicy('accessory')
+  if (isHeadlessWindow && process.platform === 'darwin') app.setActivationPolicy('accessory')
   else setDevelopmentDockIcon({ app, appRoot: path.join(__dirname, '..') })
   await maybeGenerateStartPreviewsOnStartup()
   createWindow()
