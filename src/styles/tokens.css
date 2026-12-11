@@ -1,0 +1,314 @@
+/* Forge3D Design Tokens — Forge Carbon + Ember (unified with forge3d.space) */
+
+:root,
+[data-theme="dark"] {
+  --f-bg: #101215;
+  --f-bg-deep: #13151a;
+  --f-toolbar: #16181e;
+  --f-panel: #181b21;
+  --f-elevated: #21252d;
+  --f-hover: #282d38;
+  --f-border: #282c36;
+  --f-border-strong: #383e4c;
+
+  --f-text: #dcdfe6;
+  --f-text-soft: #f2f4f8;
+  --f-text-muted: #9299a8;
+  --f-text-faint: #636978;
+
+  --f-accent: #f07a45;
+  --f-accent-hover: #f68d5c;
+  --f-accent-soft: rgba(240, 122, 69, 0.16);
+  --f-accent-fg: #120e0c;
+
+  --f-ok: #6ee7b7;
+  --f-warn: #fbbf24;
+  --f-err: #f87171;
+
+  --f-hud-bg: rgba(20, 23, 29, 0.84);
+  --f-hud-border: rgba(255, 255, 255, 0.11);
+  --f-shadow-hud: 0 8px 24px rgba(0, 0, 0, 0.32);
+  --f-shadow-panel: 0 18px 42px rgba(0, 0, 0, 0.42);
+  --f-radius-sm: 6px;
+  --f-radius-md: 8px;
+  --f-radius-lg: 11px;
+
+  color-scheme: dark;
+}
+
+[data-theme="light"] {
+  --f-bg: #efede8;
+  --f-bg-deep: #f3f1ec;
+  --f-toolbar: #f8f7f4;
+  --f-panel: #ffffff;
+  --f-elevated: #f1efe9;
+  --f-hover: #e8e5dd;
+  --f-border: #dcd8cf;
+  --f-border-strong: #c7c2b6;
+
+  --f-text: #27292e;
+  --f-text-soft: #141518;
+  --f-text-muted: #5b5e66;
+  --f-text-faint: #8a8d96;
+
+  --f-accent: #d2551f;
+  --f-accent-hover: #e0652d;
+  --f-accent-soft: rgba(210, 85, 31, 0.13);
+  --f-accent-fg: #ffffff;
+
+  --f-ok: #15803d;
+  --f-warn: #b45309;
+  --f-err: #c62828;
+
+  --f-hud-bg: rgba(255, 255, 255, 0.88);
+  --f-hud-border: rgba(20, 21, 24, 0.12);
+  --f-shadow-hud: 0 8px 20px rgba(20, 21, 24, 0.12);
+  --f-shadow-panel: 0 18px 38px rgba(20, 21, 24, 0.16);
+
+  color-scheme: light;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html,
+body,
+#root {
+  margin: 0;
+  padding: 0;
+  width: 100%;
+  height: 100%;
+  background: var(--f-bg);
+  color: var(--f-text);
+  font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", system-ui, sans-serif;
+  -webkit-font-smoothing: antialiased;
+}
+
+button,
+input,
+select,
+textarea {
+  font-family: inherit;
+}
+
+button:focus-visible,
+input:focus-visible,
+select:focus-visible {
+  outline: 2px solid var(--f-accent);
+  outline-offset: 1px;
+}
+
+/* Subtle carbon scrollbars */
+::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+::-webkit-scrollbar-thumb {
+  background: var(--f-border-strong);
+  border-radius: 999px;
+  border: 2px solid transparent;
+  background-clip: content-box;
+}
+::-webkit-scrollbar-thumb:hover {
+  background: var(--f-text-faint);
+  border: 2px solid transparent;
+  background-clip: content-box;
+}
+
+/* Toolbar & segmented mode switcher */
+.f-toolbar {
+  height: 40px;
+  min-height: 40px;
+  background: var(--f-toolbar);
+  border-bottom: 1px solid var(--f-border);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 0 12px;
+  -webkit-app-region: drag;
+  user-select: none;
+}
+
+.f-toolbar.is-win32 {
+  padding-right: 142px;
+}
+
+.f-toolbar-zone {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  -webkit-app-region: no-drag;
+}
+
+.f-icon-btn {
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--f-text-muted);
+  height: 28px;
+  min-width: 28px;
+  padding: 0 7px;
+  border-radius: var(--f-radius-sm);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background 0.14s ease, border-color 0.14s ease, color 0.14s ease;
+  -webkit-app-region: no-drag;
+}
+
+.f-icon-btn:hover:not(:disabled) {
+  background: var(--f-hover);
+  border-color: var(--f-border-strong);
+  color: var(--f-text-soft);
+}
+
+.f-icon-btn:disabled {
+  color: var(--f-text-faint);
+  opacity: 0.48;
+  cursor: not-allowed;
+}
+
+.f-segmented {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 2px;
+  border-radius: var(--f-radius-md);
+  background: var(--f-bg-deep);
+  border: 1px solid var(--f-border);
+  -webkit-app-region: no-drag;
+}
+
+.f-seg-btn {
+  border: none;
+  background: transparent;
+  color: var(--f-text-muted);
+  padding: 4px 11px;
+  border-radius: 6px;
+  font-size: 11.5px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background 0.14s ease, color 0.14s ease, box-shadow 0.14s ease;
+  white-space: nowrap;
+}
+
+.f-seg-btn:hover:not(:disabled):not(.is-active) {
+  color: var(--f-text-soft);
+}
+
+.f-seg-btn.is-active {
+  background: var(--f-elevated);
+  color: var(--f-text-soft);
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.24);
+}
+
+.f-seg-btn:disabled {
+  opacity: 0.42;
+  cursor: not-allowed;
+}
+
+.f-btn-primary {
+  border: 1px solid var(--f-accent);
+  background: var(--f-accent);
+  color: var(--f-accent-fg);
+  height: 28px;
+  padding: 0 12px;
+  border-radius: var(--f-radius-sm);
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 12px;
+  font-weight: 700;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background 0.14s ease, border-color 0.14s ease, transform 0.08s ease;
+  -webkit-app-region: no-drag;
+}
+
+.f-btn-primary:hover:not(:disabled) {
+  background: var(--f-accent-hover);
+  border-color: var(--f-accent-hover);
+}
+
+.f-btn-primary:active:not(:disabled) {
+  transform: translateY(0.5px);
+}
+
+.f-btn-secondary {
+  border: 1px solid var(--f-border-strong);
+  background: var(--f-elevated);
+  color: var(--f-text-soft);
+  height: 28px;
+  padding: 0 10px;
+  border-radius: var(--f-radius-sm);
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: border-color 0.14s ease, background 0.14s ease;
+  -webkit-app-region: no-drag;
+}
+
+.f-btn-secondary:hover:not(:disabled) {
+  border-color: var(--f-accent);
+  background: var(--f-hover);
+}
+
+.f-btn-danger {
+  border: 1px solid var(--f-err);
+  background: var(--f-err);
+  color: #160a0a;
+  height: 28px;
+  padding: 0 12px;
+  border-radius: var(--f-radius-sm);
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 12px;
+  font-weight: 700;
+  cursor: pointer;
+  white-space: nowrap;
+  -webkit-app-region: no-drag;
+}
+
+/* Vertical viewport layer scrubber for 3D Print mode */
+.f-layer-scrubber {
+  position: fixed;
+  right: 14px;
+  top: 96px;
+  bottom: 42px;
+  width: 34px;
+  z-index: 39;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: space-between;
+  padding: 9px 4px;
+  border-radius: 999px;
+  background: var(--f-hud-bg);
+  border: 1px solid var(--f-hud-border);
+  box-shadow: var(--f-shadow-hud);
+  backdrop-filter: blur(10px);
+}
+
+.f-layer-scrubber input[type="range"] {
+  writing-mode: vertical-lr;
+  direction: rtl;
+  height: 100%;
+  width: 18px;
+  margin: 6px 0;
+  accent-color: var(--f-accent);
+  cursor: pointer;
+}

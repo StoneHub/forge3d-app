@@ -362,7 +362,7 @@ function applyAssemblySnap(transform, snap) {
 
 // ─── MAIN APP ────────────────────────────────────────────────────────
 export default function Forge3D() {
-  const ACTIVITY_RAIL_WIDTH = 52;
+  const ACTIVITY_RAIL_WIDTH = 44;
   const initialWorkspace = useMemo(() => loadWorkspace(), []);
   const initialPanelLayout = initialWorkspace.panelLayout || {};
   const [history, setHistory] = useState(() => createHistoryState(initialWorkspace.code));
@@ -370,8 +370,15 @@ export default function Forge3D() {
   const [result, setResult] = useState({ objects: [], logs: [], errors: [], warnings: [], variables: {} });
   const [activeTab, setActiveTab] = useState(initialWorkspace.workbenchTab || 'console');
   const [viewSettings, setViewSettings] = useState(initialWorkspace.viewSettings);
-  const [sidebarOpen, setSidebarOpen] = useState(initialPanelLayout.sidebarOpen ?? true);
-  const [sidebarTab, setSidebarTab] = useState(initialWorkspace.activeActivity || (initialWorkspace.code.trim() ? 'workspace' : 'start'));
+  const initialHasActiveCode = Boolean(initialWorkspace.currentFilePath || initialWorkspace.code.trim());
+  const [sidebarOpen, setSidebarOpen] = useState(() => {
+    if (typeof initialPanelLayout.sidebarOpen === 'boolean') {
+      if (initialHasActiveCode && (initialWorkspace.activeActivity || 'start') === 'start') return false;
+      return initialPanelLayout.sidebarOpen;
+    }
+    return !initialHasActiveCode;
+  });
+  const [sidebarTab, setSidebarTab] = useState(initialWorkspace.activeActivity || (initialWorkspace.code.trim() ? 'params' : 'start'));
   const [autoRun, setAutoRun] = useState(initialWorkspace.autoRun);
   const [autoRunAllowed, setAutoRunAllowed] = useState(false);
   const [renderProfile, setRenderProfile] = useState(initialWorkspace.renderProfile || 'quick');
@@ -1440,6 +1447,7 @@ export default function Forge3D() {
       setPendingExternalSnapshot(null);
       setCurrentFileName(payload.name || DEFAULT_FILE_NAME);
       setCurrentFilePath(payload.filePath || null);
+      setSidebarOpen((open) => (sidebarTab === 'start' ? false : open));
       resetAssemblyState();
       setStatusMessage(`Opened ${payload.name || DEFAULT_FILE_NAME}`);
       // Refresh recent files list
@@ -1447,7 +1455,7 @@ export default function Forge3D() {
     } catch (error) {
       setStatusMessage(`Open failed: ${error.message}`);
     }
-  }, [forgeAPI, queueAutoFitView, replaceCodeWithoutHistory, resetAssemblyState]);
+  }, [forgeAPI, queueAutoFitView, replaceCodeWithoutHistory, resetAssemblyState, sidebarTab]);
 
   const openFilePath = useCallback(async (filePath) => {
     try {
@@ -1464,13 +1472,14 @@ export default function Forge3D() {
       setPendingExternalSnapshot(null);
       setCurrentFileName(payload.name || DEFAULT_FILE_NAME);
       setCurrentFilePath(payload.filePath || null);
+      setSidebarOpen((open) => (sidebarTab === 'start' ? false : open));
       resetAssemblyState();
       setStatusMessage(`Opened ${payload.name || DEFAULT_FILE_NAME}`);
       forgeAPI.getRecentFiles().then(setRecentFiles).catch(() => {});
     } catch (error) {
       setStatusMessage(`Open failed: ${error.message}`);
     }
-  }, [forgeAPI, queueAutoFitView, replaceCodeWithoutHistory, resetAssemblyState]);
+  }, [forgeAPI, queueAutoFitView, replaceCodeWithoutHistory, resetAssemblyState, sidebarTab]);
 
   const saveFile = useCallback(async () => {
     try {
@@ -1517,11 +1526,12 @@ export default function Forge3D() {
 
   useEffect(() => () => clearBuildTimeout(), [clearBuildTimeout]);
 
+  const runCodeRef = useRef(runCode);
+  runCodeRef.current = runCode;
+
   useEffect(() => {
     if (releaseScreenshotStartedRef.current) return;
     releaseScreenshotStartedRef.current = true;
-
-    let cancelled = false;
 
     async function runReleaseScreenshotFlow() {
       const launchContext = await forgeAPI.getLaunchContext?.();
@@ -1541,7 +1551,7 @@ export default function Forge3D() {
         const fileName = snapshot.name || DEFAULT_FILE_NAME;
         setAutoRun(false);
         setMode('design');
-        setSidebarTab('workspace');
+        setSidebarOpen(false);
         setActiveTab('console');
         resetAssemblyState();
         queueAutoFitView();
@@ -1553,31 +1563,26 @@ export default function Forge3D() {
         setStatusMessage(`Preparing release screenshot for ${fileName}`);
 
         await new Promise((resolve) => window.setTimeout(resolve, 250));
-        const ok = await runCode({
+        const ok = await runCodeRef.current({
           profileId: 'final',
           codeOverride: snapshot.content,
           sourceName: fileName,
           sourcePath: snapshot.filePath,
         });
-        await new Promise((resolve) => window.requestAnimationFrame(() => window.requestAnimationFrame(resolve)));
+        await Promise.race([
+          new Promise((resolve) => window.requestAnimationFrame(() => window.requestAnimationFrame(resolve))),
+          new Promise((resolve) => window.setTimeout(resolve, 160)),
+        ]);
         await new Promise((resolve) => window.setTimeout(resolve, 500));
 
-        if (!cancelled) {
-          await forgeAPI.notifyReleaseScreenshotReady?.({ ok });
-        }
+        await forgeAPI.notifyReleaseScreenshotReady?.({ ok });
       } catch (err) {
-        if (!cancelled) {
-          await forgeAPI.notifyReleaseScreenshotReady?.({ ok: false, error: err.message });
-        }
+        await forgeAPI.notifyReleaseScreenshotReady?.({ ok: false, error: err.message });
       }
     }
 
     runReleaseScreenshotFlow();
-
-    return () => {
-      cancelled = true;
-    };
-  }, [forgeAPI, queueAutoFitView, replaceCodeWithoutHistory, resetAssemblyState, runCode]);
+  }, [forgeAPI, queueAutoFitView, replaceCodeWithoutHistory, resetAssemblyState]);
 
   useEffect(() => {
     if (!building) {
@@ -1953,6 +1958,12 @@ export default function Forge3D() {
   });
 
   // ─── LSP diagnostics (Problems tab) ───────────────────────────────────
+  useEffect(() => {
+    if (typeof document !== 'undefined') {
+      document.documentElement.dataset.theme = theme;
+    }
+  }, [theme]);
+
   const { status: lspStatus } = useLSP(code, currentFilePath, setLspDiagnostics);
   const allErrors = [...result.errors, ...lspDiagnostics.errors];
   const allWarnings = [...result.warnings, ...lspDiagnostics.warnings];
@@ -2349,22 +2360,26 @@ export default function Forge3D() {
         canRedo={canRedo}
         canUndo={canUndo}
         colors={colors}
+        currentFileName={currentFileName}
+        isDirty={isDirty}
         mode={mode}
         onAutoRunChange={setAutoRun}
         onCancelBuild={cancelBuild}
+        onClosePrint={() => setSlicePanelOpen(false)}
         onEnterAssemblyMode={enterAssemblyMode}
         onExport={() => setExportDialogOpen(true)}
         onNewFile={resetWorkspace}
         onOpenFile={openFile}
+        onOpenPrint={() => setSlicePanelOpen(true)}
         onRedo={mode === 'assembly' ? redoAssemblyScene : redoCode}
         onRenderProfileChange={setRenderProfile}
-        onResetView={() => setResetViewSignal(v => v + 1)}
         onReturnToDesignMode={returnToDesignMode}
         onRunCode={runCode}
         onSaveFile={saveFile}
         onThemeToggle={() => setTheme(t => t === 'dark' ? 'light' : 'dark')}
         onUndo={mode === 'assembly' ? undoAssemblyScene : undoCode}
         renderProfile={renderProfile}
+        sliceViewOpen={sliceViewOpen}
         theme={theme}
       />
 
@@ -2682,6 +2697,7 @@ export default function Forge3D() {
           }}
           onApplyHole={handleApplyHole}
           onEnterAssembly={enterAssemblyMode}
+          onResetView={() => setResetViewSignal(v => v + 1)}
           setViewSettings={setViewSettings}
           viewSettings={viewSettings}
         />
