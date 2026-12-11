@@ -1,5 +1,6 @@
 import React from 'react'
 import ReactDOM from 'react-dom/client'
+import './styles/tokens.css'
 import Forge3D from './Forge3D.jsx'
 import { requireForgeAPI } from './forge3d/forge-api.js'
 

@@ -31,6 +31,7 @@ export default function ViewportPane({
   onApplyHole,
   onEnterAssembly,
   onCaptureRender,
+  onResetView,
   setViewSettings,
   viewSettings,
 }) {
@@ -107,10 +108,17 @@ export default function ViewportPane({
           50% { transform: translateY(-8px); }
         }
       `}</style>
-      <div style={{ position: 'absolute', top: '10px', left: '10px', zIndex: 10, display: 'flex', gap: '4px', flexWrap: 'wrap', right: '10px' }}>
-        <button title="Measure between two surface points" aria-pressed={!!measurement?.enabled} disabled={!canMeasure || building || holeBusy} onClick={onToggleMeasure} style={buttonStyle(measurement?.enabled)}><Icons.Ruler /> Measure</button>
-        <button title={mode === 'assembly' ? 'Place a round through-hole on a surface' : 'Open Assembly to place a hole'} aria-pressed={holeTool} disabled={!canMeasure || building || holeBusy} onClick={mode === 'assembly' ? onToggleHole : onEnterAssembly} style={buttonStyle(holeTool)}>⊖ Hole</button>
-        <button title="View options" aria-expanded={viewMenuOpen} aria-controls="viewport-view-options" onClick={() => { setViewMenuOpen((open) => !open); setAppearanceOpen(false); }} style={buttonStyle(viewMenuOpen)}><Icons.Eye /> View ▾</button>
+      <div style={{ position: 'absolute', top: '10px', left: '10px', right: '10px', zIndex: 10, display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '8px', pointerEvents: 'none' }}>
+        <div style={{ display: 'flex', gap: '4px', flexWrap: 'wrap', pointerEvents: 'auto' }}>
+          <button title="Measure between two surface points" aria-pressed={!!measurement?.enabled} disabled={!canMeasure || building || holeBusy} onClick={onToggleMeasure} style={buttonStyle(measurement?.enabled)}><Icons.Ruler /> Measure</button>
+          <button title={mode === 'assembly' ? 'Place a round through-hole on a surface' : 'Open Assembly to place a hole'} aria-pressed={holeTool} disabled={!canMeasure || building || holeBusy} onClick={mode === 'assembly' ? onToggleHole : onEnterAssembly} style={buttonStyle(holeTool)}>⊖ Hole</button>
+          <button title="View options" aria-expanded={viewMenuOpen} aria-controls="viewport-view-options" onClick={() => { setViewMenuOpen((open) => !open); setAppearanceOpen(false); }} style={buttonStyle(viewMenuOpen)}><Icons.Eye /> View ▾</button>
+        </div>
+        {onResetView && (
+          <div style={{ display: 'flex', gap: '4px', pointerEvents: 'auto' }}>
+            <button type="button" title="Reset and fit camera view" onClick={onResetView} style={buttonStyle(false)}><Icons.ResetView /> Reset View</button>
+          </div>
+        )}
       </div>
 
       {viewMenuOpen && (
