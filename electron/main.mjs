@@ -11,13 +11,12 @@ import { resolveOpenScadLaunch } from './openscad-bin.mjs'
 import { isAllowedExternalUrl, isAllowedRendererNavigation } from './security.mjs'
 import { installMcpBridge } from './mcp-bridge.mjs'
 import { getAppIconPath, setDevelopmentDockIcon } from './app-icons.mjs'
-import { createTerminalSnapshotStore } from './terminal-snapshot.mjs'
 import { createDependencyWatcher, parseDependencyFile, selectWatchableDependencies } from './openscad-deps.mjs'
 import { PROJECT_EXTENSION, openAssemblyProjectFile, saveAssemblyProjectFile } from './assembly-project-io.mjs'
 import { prusaSlicerAdapter } from './slicer-prusa.mjs'
+import { resolveLspBin } from './lsp-bin.mjs'
 
-// ── node-pty import (with fallback) ─────────────────────────────────────────
-let pty = null
+// ── App bootstrap ────────────────────────────────────────────────────────────
 const __dirname = path.dirname(fileURLToPath(import.meta.url))
 const isDev = !app.isPackaged
 const isMcpSession = process.env.FORGE3D_MCP_CHILD === '1' && typeof process.send === 'function'
@@ -215,24 +214,29 @@ function adjustWindowZoomFactor(win, delta, options) {
 // ── LSP process ────────────────────────────────────────────────────────────
 let lspProcess = null
 let lspIpcRegistered = false
+let lspStatus = {
+  state: 'unavailable',
+  path: null,
+  source: null,
+  message: 'OpenSCAD Language Server not detected.',
+}
 
-function getLspBinaryPath() {
-  if (process.platform !== 'win32') return null
-  return isDev
-    ? path.join(__dirname, 'bin', 'openscad-language-server.exe')
-    : path.join(process.resourcesPath, 'bin', 'openscad-language-server.exe')
+function updateLspStatus(nextStatus, win = mainWin) {
+  lspStatus = { ...lspStatus, ...nextStatus }
+  safeSendToWindow(win, 'lsp:status', lspStatus)
 }
 
 function spawnLSP(win) {
-  const lspBin = getLspBinaryPath()
+  const resolution = resolveLspBin()
+  const lspBin = resolution.path || null
 
-  if (!lspBin) {
-    console.warn(`[LSP] Disabled on unsupported platform: ${process.platform}/${process.arch}`)
-    return
-  }
-
-  if (!fsSync.existsSync(lspBin)) {
-    console.warn('[LSP] Binary not found:', lspBin)
+  if (!lspBin || !fsSync.existsSync(lspBin)) {
+    updateLspStatus({
+      state: 'unavailable',
+      path: null,
+      source: null,
+      message: resolution.error || 'Optional external openscad-language-server not found.',
+    }, win)
     return
   }
 
@@ -264,8 +268,25 @@ function spawnLSP(win) {
     lspProcess.on('error', (err) => {
       console.warn('[LSP] spawn error:', err.message)
       lspProcess = null
+      updateLspStatus({
+        state: 'error',
+        path: lspBin,
+        source: resolution.source,
+        message: `LSP failed to start: ${err.message}`,
+      }, win)
     })
-    lspProcess.on('exit', (code) => { console.log('[LSP] exited with code', code); lspProcess = null })
+    lspProcess.on('exit', (code) => {
+      console.log('[LSP] exited with code', code)
+      lspProcess = null
+      if (lspStatus.state === 'running') {
+        updateLspStatus({
+          state: code === 0 ? 'unavailable' : 'error',
+          path: lspBin,
+          source: resolution.source,
+          message: code === 0 ? 'OpenSCAD Language Server stopped.' : `OpenSCAD Language Server exited with code ${code}.`,
+        }, win)
+      }
+    })
 
     if (!lspIpcRegistered) {
       ipcMain.on('lsp-send', (_event, msg) => {
@@ -276,9 +297,21 @@ function spawnLSP(win) {
       lspIpcRegistered = true
     }
 
+    updateLspStatus({
+      state: 'running',
+      path: lspBin,
+      source: resolution.source,
+      message: null,
+    }, win)
     console.log('[LSP] started PID', lspProcess.pid)
   } catch (err) {
     console.warn('[LSP] failed to spawn:', err.message)
+    updateLspStatus({
+      state: 'error',
+      path: lspBin,
+      source: resolution.source,
+      message: `LSP failed to start: ${err.message}`,
+    }, win)
   }
 }
 
@@ -1194,14 +1227,12 @@ ipcMain.handle('workspace:listFiles', async () => {
 
 // ── Native OpenSCAD render ────────────────────────────────────────────────────
 // An unsaved model has no folder. Resolve its relative paths from the open
-// workspace, else from the folder its terminal opened in (where an agent
-// working in that terminal writes files). MCP sessions keep no such folder.
+// workspace. MCP sessions keep no such folder.
 function getUnsavedRenderBaseDir() {
   if (isMcpSession) return null
   const workspaceFolder = loadConfig().workspaceFolder
   if (workspaceFolder && fsSync.existsSync(workspaceFolder)) return workspaceFolder
-  const snapshotDir = terminalSnapshots?.dir
-  return snapshotDir && fsSync.existsSync(snapshotDir) ? snapshotDir : null
+  return null
 }
 
 ipcMain.handle('openscad:render', async (_event, { code, sourceName, sourcePath, requestId, defineOverrides } = {}) => {
@@ -1271,6 +1302,18 @@ async function writeSliceInputStl(requestId) {
   await fs.writeFile(stlPath, lastDesignRender.stlBuffer)
   return { stlPath, baseName }
 }
+
+ipcMain.handle('lsp:getStatus', () => ({ ...lspStatus }))
+
+ipcMain.handle('lsp:detect', async () => {
+  const resolution = resolveLspBin()
+  return {
+    found: Boolean(resolution.path),
+    path: resolution.path || null,
+    source: resolution.source || null,
+    message: resolution.message || null,
+  }
+})
 
 ipcMain.handle('slicer:detect', async (_event, { refresh = false } = {}) => {
   const launch = getSlicerLaunch({ refresh })
@@ -1393,319 +1436,6 @@ ipcMain.handle('deps:watch', (_event, paths) => {
   return { watching: dependencyWatcher.set(valid) }
 })
 
-// ── Terminal PTY ────────────────────────────────────────────────────────────
-let ptyProcess = null
-let terminalSessionId = 0
-let terminalState = {
-  status: 'idle',
-  pid: null,
-  cwd: null,
-  snapshotPath: null,
-  shellId: null,
-  shellLabel: null,
-  shellCommand: null,
-  exitCode: null,
-  error: null,
-}
-
-function emitTerminalState() {
-  safeSendToWindow(mainWin, 'terminal:state', terminalState)
-}
-
-function resolveCommand(command) {
-  if (!command) return null
-  if (path.isAbsolute(command)) {
-    return fsSync.existsSync(command) ? command : null
-  }
-
-  const result = spawnSync(process.platform === 'win32' ? 'where.exe' : 'which', [command], {
-    encoding: 'utf8',
-    windowsHide: true,
-  })
-
-  if (result.status !== 0) return null
-  const resolved = result.stdout.split(/\r?\n/).find(Boolean)
-  return resolved || null
-}
-
-function getShellLabel(command) {
-  const normalized = path.basename(command).toLowerCase()
-  if (normalized === 'powershell.exe') return 'Windows PowerShell'
-  if (normalized === 'pwsh.exe') return 'PowerShell 7'
-  if (normalized === 'cmd.exe') return 'Command Prompt'
-  if (normalized === 'bash' || normalized === 'bash.exe') return 'Bash'
-  if (normalized === 'zsh') return 'Zsh'
-  if (normalized === 'sh') return 'Shell'
-  return path.basename(command)
-}
-
-function getTerminalShells() {
-  const envShell = process.env.SHELL
-  const candidates = process.platform === 'win32'
-    ? [
-        { id: 'powershell', command: 'powershell.exe', args: ['-NoLogo'] },
-        { id: 'pwsh', command: 'pwsh.exe', args: ['-NoLogo'] },
-        { id: 'cmd', command: 'cmd.exe', args: [] },
-        { id: 'git-bash', command: 'C:\\Program Files\\Git\\bin\\bash.exe', args: ['--login', '-i'] },
-      ]
-    : [
-        ...(envShell ? [{ id: 'login-shell', command: envShell, args: [] }] : []),
-        { id: 'zsh', command: '/bin/zsh', args: [] },
-        { id: 'bash', command: '/bin/bash', args: [] },
-        { id: 'sh', command: '/bin/sh', args: [] },
-      ]
-
-  const seen = new Set()
-  return candidates.reduce((shells, candidate) => {
-    const resolvedCommand = resolveCommand(candidate.command)
-    if (!resolvedCommand || seen.has(resolvedCommand)) return shells
-    seen.add(resolvedCommand)
-    shells.push({
-      id: candidate.id,
-      label: getShellLabel(resolvedCommand),
-      command: resolvedCommand,
-      args: candidate.args || [],
-    })
-    return shells
-  }, [])
-}
-
-function getTerminalStateSnapshot() {
-  return { ...terminalState }
-}
-
-let terminalSnapshots = null
-
-function getTerminalSnapshots() {
-  if (!terminalSnapshots) {
-    const baseDir = app?.isReady?.() ? app.getPath('temp') : os.tmpdir()
-    terminalSnapshots = createTerminalSnapshotStore({ baseDir })
-  }
-  return terminalSnapshots
-}
-
-function isTerminalSnapshot(value) {
-  return Boolean(value && typeof value === 'object' && typeof value.code === 'string')
-}
-
-function normalizeTerminalCwd(requestedCwd, snapshot = null) {
-  if (requestedCwd && fsSync.existsSync(requestedCwd)) return { cwd: requestedCwd, snapshotPath: null }
-  if (isTerminalSnapshot(snapshot)) {
-    try {
-      const { dir, filePath } = getTerminalSnapshots().write(snapshot)
-      return { cwd: dir, snapshotPath: filePath }
-    } catch (err) {
-      console.warn('[Terminal] Could not write the model snapshot:', err.message)
-    }
-  }
-  return { cwd: resolveFallbackTerminalCwd(), snapshotPath: null }
-}
-
-function resolveFallbackTerminalCwd() {
-  const config = loadConfig()
-  if (config.workspaceFolder && fsSync.existsSync(config.workspaceFolder)) return config.workspaceFolder
-  return os.homedir()
-}
-
-async function ensureNodePty() {
-  if (pty) return null
-  try {
-    pty = await import('node-pty')
-    return null
-  } catch (err) {
-    const error = 'Terminal not available. node-pty failed to load. Try running: npm install --save-optional node-pty'
-    console.warn('[Terminal] node-pty not available:', err.message)
-    terminalState = {
-      ...terminalState,
-      status: 'error',
-      pid: null,
-      error,
-    }
-    emitTerminalState()
-    return error
-  }
-}
-
-async function spawnTerminalSession(options = {}) {
-  const { cwd, forceRestart = false, shellId = null, snapshot = null } = options
-  const ptyError = await ensureNodePty()
-  if (ptyError) {
-    return { error: ptyError, state: getTerminalStateSnapshot() }
-  }
-
-  if (ptyProcess && !forceRestart) {
-    return { success: true, reused: true, state: getTerminalStateSnapshot() }
-  }
-
-  if (ptyProcess && forceRestart) {
-    try {
-      ptyProcess.kill()
-    } catch (_) {}
-    ptyProcess = null
-  }
-
-  const shells = getTerminalShells()
-  const shell = shells.find((candidate) => candidate.id === shellId) || shells[0]
-  if (!shell) {
-    terminalState = {
-      ...terminalState,
-      status: 'error',
-      pid: null,
-      error: 'No supported shell was detected on this system.',
-    }
-    emitTerminalState()
-    return { error: terminalState.error, state: getTerminalStateSnapshot() }
-  }
-
-  const sessionId = ++terminalSessionId
-  const { cwd: workingDir, snapshotPath } = normalizeTerminalCwd(cwd, snapshot)
-
-  try {
-    ptyProcess = pty.spawn(shell.command, shell.args, {
-      name: 'xterm-256color',
-      cols: 80,
-      rows: 24,
-      cwd: workingDir,
-      env: buildStableChildProcessEnv(),
-    })
-
-    terminalState = {
-      status: 'running',
-      pid: ptyProcess.pid,
-      cwd: workingDir,
-      snapshotPath,
-      shellId: shell.id,
-      shellLabel: shell.label,
-      shellCommand: shell.command,
-      exitCode: null,
-      error: null,
-    }
-    emitTerminalState()
-
-    ptyProcess.onData((data) => {
-      if (sessionId !== terminalSessionId) return
-      safeSendToWindow(mainWin, 'terminal:data', data)
-    })
-
-    ptyProcess.onExit(({ exitCode }) => {
-      if (sessionId !== terminalSessionId) return
-      console.log('[Terminal] PTY exited with code', exitCode)
-      ptyProcess = null
-      terminalState = {
-        ...terminalState,
-        status: 'exited',
-        pid: null,
-        exitCode,
-      }
-      emitTerminalState()
-    })
-
-    console.log('[Terminal] Spawned PTY PID', ptyProcess.pid, 'in', workingDir)
-    return { success: true, reused: false, state: getTerminalStateSnapshot() }
-  } catch (err) {
-    console.error('[Terminal] Failed to spawn PTY:', err.message)
-    terminalState = {
-      ...terminalState,
-      status: 'error',
-      pid: null,
-      cwd: workingDir,
-      snapshotPath,
-      shellId: shell.id,
-      shellLabel: shell.label,
-      shellCommand: shell.command,
-      error: err.message,
-    }
-    emitTerminalState()
-    return { error: err.message, state: getTerminalStateSnapshot() }
-  }
-}
-
-ipcMain.handle('terminal:listShells', () => {
-  const shells = getTerminalShells()
-  return { shells, defaultShellId: shells[0]?.id || null }
-})
-
-ipcMain.handle('terminal:getState', () => getTerminalStateSnapshot())
-
-ipcMain.handle('terminal:spawn', async (_event, options = {}) => {
-  return spawnTerminalSession(options)
-})
-
-// Keep the unsaved-model snapshot in step with the code being rendered. This
-// never creates the folder; it only updates one a terminal already opened in.
-ipcMain.handle('terminal:syncSnapshot', (_event, snapshot) => {
-  if (!isTerminalSnapshot(snapshot) || !terminalSnapshots) return null
-  try {
-    const result = terminalSnapshots.sync(snapshot)
-    if (result && terminalState.cwd === result.dir) {
-      terminalState = { ...terminalState, snapshotPath: result.filePath }
-      emitTerminalState()
-    }
-    return result
-  } catch (err) {
-    console.warn('[Terminal] Could not update the model snapshot:', err.message)
-    return null
-  }
-})
-
-ipcMain.handle('terminal:restart', async (_event, options = {}) => {
-  return spawnTerminalSession({ ...options, forceRestart: true })
-})
-
-ipcMain.handle('terminal:write', (_event, data) => {
-  if (ptyProcess) {
-    try {
-      ptyProcess.write(data)
-    } catch (err) {
-      console.warn('[Terminal] Write failed:', err.message)
-      terminalState = {
-        ...terminalState,
-        status: 'exited',
-        pid: null,
-        error: null,
-      }
-      ptyProcess = null
-      emitTerminalState()
-    }
-  }
-})
-
-ipcMain.handle('terminal:resize', (_event, cols, rows) => {
-  if (ptyProcess) {
-    try {
-      ptyProcess.resize(cols, rows)
-    } catch (err) {
-      console.warn('[Terminal] Resize failed:', err.message)
-      terminalState = {
-        ...terminalState,
-        status: 'exited',
-        pid: null,
-        error: null,
-      }
-      ptyProcess = null
-      emitTerminalState()
-    }
-  }
-})
-
-ipcMain.handle('terminal:kill', () => {
-  if (ptyProcess) {
-    try {
-      ptyProcess.kill()
-    } catch (_) {}
-    ptyProcess = null
-    terminalState = {
-      ...terminalState,
-      status: 'exited',
-      pid: null,
-      exitCode: null,
-      error: null,
-    }
-    emitTerminalState()
-  }
-  return getTerminalStateSnapshot()
-})
-
 // ── App lifecycle ─────────────────────────────────────────────────────────────
 app.whenReady().then(async () => {
   // No Dock icon and no activation on macOS: the session never takes focus.
@@ -1718,17 +1448,11 @@ app.whenReady().then(async () => {
 app.on('window-all-closed', () => {
   stopWatchingFile()
   if (lspProcess) { lspProcess.kill(); lspProcess = null }
-  if (ptyProcess) { ptyProcess.kill(); ptyProcess = null }
   dependencyWatcher.close()
   if (process.platform !== 'darwin' || isMcpSession) app.quit()
 })
 
 app.on('will-quit', () => {
-  try {
-    terminalSnapshots?.dispose()
-  } catch (err) {
-    console.warn('[Terminal] Could not remove the model snapshot folder:', err.message)
-  }
 })
 
 app.on('before-quit', () => {

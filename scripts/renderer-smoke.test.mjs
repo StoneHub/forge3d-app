@@ -21,7 +21,7 @@ test('Forge3D can execute its initial render with the Electron bridge present', 
       setup(builder) {
         // Monaco and xterm require a real DOM. Keep the parent component and its
         // hooks real; actual widget/viewport behavior is covered in Electron QA.
-        builder.onResolve({ filter: /\/(editor|terminal)\.jsx$/ }, (args) => ({ path: args.path, namespace: 'widget-stub' }));
+        builder.onResolve({ filter: /\/editor\.jsx$/ }, (args) => ({ path: args.path, namespace: 'widget-stub' }));
         builder.onLoad({ filter: /.*/, namespace: 'widget-stub' }, () => ({
           contents: 'export const CodeEditor = () => null; export default () => null;', loader: 'js',
         }));

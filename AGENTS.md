@@ -30,7 +30,7 @@ src/
   forge3d/
     assembly.js         # Assembly scene model + transforms
     assembly-sidebar.jsx # Assembly controls + part actions
-    bottom-pane.jsx     # Console / problems / terminal shell container
+    bottom-pane.jsx     # Console / problems shell container
     editor.jsx          # Monaco-based editor component
     examples.js         # Built-in .scad example gallery
     exporter.js         # STL export (Three.js scene → STL text)
@@ -42,22 +42,21 @@ src/
     gcode-export.js     # 2.5D CAM planning + GRBL G-code (pure JS)
     cam-geometry.js     # Mesh sections, polygon offsets, clearance checks
     gcode-export-dialog.jsx # G-code settings dialog
-    icons.jsx           # 18 SVG icon components
-    interpreter.js      # Tokenizer data for syntax highlighting only
-    lsp-client.js       # OpenSCAD language server client
+    icons.jsx           # SVG icon components
+    interpreter.js      # OpenSCAD keyword/builtin tables for syntax highlighting
+    lsp-client.js       # Optional external OpenSCAD language server client
     param-parser.js     # Parse // @param annotations
     params-sidebar.jsx  # Params UI + jump-to-source
     renderer.js         # Three.js scene builder (useThreeRenderer hook)
     start-sidebar.jsx   # Start panel for examples/templates/recipes
     stl-parser.js       # Binary + ASCII STL parsing
-    terminal.jsx        # Embedded terminal pane
-    terminal-sidebar.jsx # Terminal status + shell controls
     viewport-pane.jsx   # Viewport chrome + overlays
     workspace.js        # localStorage persistence
     workspace-sidebar.jsx # Recent files + workspace folder browser
 electron/
   main.mjs              # Electron main process
   preload.cjs           # IPC bridge
+  lsp-bin.mjs           # Finds an optional externally installed OpenSCAD LSP
   slicer-bin.mjs        # Finds the installed PrusaSlicer
   slicer-prusa.mjs      # PrusaSlicer adapter (config, run, stats)
   gcode-toolpath.mjs    # G-code → per-layer line segments
@@ -114,11 +113,11 @@ Export → 3D print slices the last Design render with the installed PrusaSlicer
 - Public wording stays at "slices with your installed PrusaSlicer and previews the layers" until a real print has been made.
 
 ## Coding Conventions
-- Inline styles (no CSS files) — all styling in JSX
+- Design tokens in CSS (`src/styles/tokens.css`) + semantic CSS/inline styles; keep styling lightweight and dependency-free
 - Functional components with hooks only
-- Colors via `colors` theme object (dark/light)
+- Colors via CSS variables and `colors` theme object (Forge Carbon + Ember dark/light)
 - Keep heavy work out of the renderer; prefer Electron IPC / native processes
-- No external UI libraries (custom buttons, panels, etc.)
+- No external UI component libraries (custom buttons, panels, etc.)
 
 ## Key Gotchas
 - `$`-prefixed OpenSCAD variables (`$fn`, `$preview`) must be handled in tokenizer — the `$` char needs to be in BOTH the identifier start AND continuation regex

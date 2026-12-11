@@ -1,12 +1,10 @@
-import { useRef } from 'react';
-import Icons from './icons.jsx';
 import {
   OFFICIAL_OPENSCAD_DOWNLOAD_URL,
   OFFICIAL_OPENSCAD_SUPPORT_URL,
   buildOpenScadSupportMessage,
   shouldShowOpenScadSupport,
 } from './openscad-support.js';
-import TerminalPane from './terminal.jsx';
+import Icons from './icons.jsx';
 
 function getIssueMessage(entry) {
   if (typeof entry === 'string') return entry;
@@ -49,16 +47,11 @@ export default function BottomPane({
   colors,
   collapsed = false,
   jumpToLine,
+  lspStatus = null,
   onActiveTabChange,
-  onEnsureTerminalSession,
-  onFocusTerminal,
   result,
   statusMessage,
-  terminalFocusToken,
-  terminalResetToken,
-  terminalState,
 }) {
-  const terminalPaneRef = useRef(null);
   const showOpenScadSupport = shouldShowOpenScadSupport(allErrors);
   const openExternal = (url) => {
     window.forgeAPI?.openExternalUrl?.(url);
@@ -84,7 +77,6 @@ export default function BottomPane({
         {[
           { id: 'console', label: 'Console', count: result.logs.length },
           { id: 'errors', label: 'Problems', count: allErrors.length + allWarnings.length },
-          { id: 'terminal', label: 'Terminal', count: 0 },
         ].map(({ id, label, count }) => (
           <button
             key={id}
@@ -93,7 +85,6 @@ export default function BottomPane({
             title={!collapsed && activeTab === id ? `Hide ${label}` : `Show ${label}`}
             onClick={() => {
               onActiveTabChange(id);
-              if (id === 'terminal' && (collapsed || activeTab !== id)) onFocusTerminal?.();
             }}
             style={{
               background: !collapsed && activeTab === id ? colors.bgPanel : 'transparent',
@@ -141,6 +132,16 @@ export default function BottomPane({
         <div inert={activeTab !== 'errors' ? '' : undefined} aria-hidden={activeTab !== 'errors'} style={panelStyle(activeTab === 'errors')}>
           <>
             {allErrors.length === 0 && allWarnings.length === 0 && <div style={{ color: colors.success }}>No problems detected</div>}
+            {lspStatus?.state === 'error' && (
+              <div style={{ color: colors.warn, marginTop: '6px', fontSize: '11px' }}>
+                LSP error: {lspStatus.message || 'OpenSCAD Language Server failed to start.'}
+              </div>
+            )}
+            {lspStatus?.state === 'unavailable' && (
+              <div style={{ color: colors.textFaint, marginTop: '6px', fontSize: '11px' }}>
+                Live LSP diagnostics inactive (optional external openscad-language-server not found; OpenSCAD render diagnostics remain active).
+              </div>
+            )}
             {showOpenScadSupport && (
               <div style={{ border: `1px solid ${colors.accent}55`, background: `${colors.accent}12`, borderRadius: '10px', padding: '11px 12px', marginBottom: '10px', display: 'flex', alignItems: 'flex-start', gap: '10px' }}>
                 <span style={{ color: colors.accent, flexShrink: 0, marginTop: '1px' }}><Icons.Cube /></span>
@@ -221,18 +222,6 @@ export default function BottomPane({
               );
             })}
           </>
-        </div>
-
-        <div inert={activeTab !== 'terminal' ? '' : undefined} aria-hidden={activeTab !== 'terminal'} style={panelStyle(activeTab === 'terminal', { padding: '0' })}>
-          <TerminalPane
-            ref={terminalPaneRef}
-            active={!collapsed && activeTab === 'terminal'}
-            colors={colors}
-            focusToken={terminalFocusToken}
-            onEnsureSession={onEnsureTerminalSession}
-            resetToken={terminalResetToken}
-            sessionState={terminalState}
-          />
         </div>
       </div>
     </div>

@@ -6,17 +6,14 @@ _Updated for v3.0 — Electron-native with IPC rendering_
 ```
 Forge3D.jsx (state machine)
   │
-  ├── mode: 'design' ──→ CodeEditor + Electron IPC + Viewport + LSP + Terminal
+  ├── mode: 'design' ──→ CodeEditor + Electron IPC + Viewport + Optional LSP
   │                        │
   │                        ├── forgeAPI.renderOpenSCAD(code) → IPC → Main Process
   │                        │      └── child_process.execFile("openscad.com", ["-o", "out.stl"])
   │                        │            → returns STL binary via IPC
   │                        │
-  │                        ├── lsp-client.js → openscad-language-server.exe (stdio)
-  │                        │      → diagnostics posted to Problems tab
-  │                        │
-  │                        └── terminal.jsx → node-pty (PTY shell) → PowerShell/bash
-  │                               → xterm.js UI rendering
+  │                        └── lsp-client.js → external openscad-language-server (stdio, optional)
+  │                               → diagnostics posted to Problems tab
   │
   ├── mode: 'print' ───→ PrintSettings + PrintBed + Viewport (bed cam)
   │   (planned)            │
@@ -60,15 +57,16 @@ Renderer (Forge3D.jsx)
 - **Reliable** — battle-tested OpenSCAD engine
 - **File includes** — can reference external `.scad` files in workspace
 
-### OpenSCAD LSP Integration
+### OpenSCAD LSP Integration (Optional External Binary)
 
-**Binary:** `electron/bin/openscad-language-server.exe` (bundled)
+**Binary:** User-installed `openscad-language-server` discovered via `electron/lsp-bin.mjs` (`FORGE3D_LSP_BIN`, standard platform install paths, or `PATH`). No LSP executable is bundled in the repository or packaged builds.
 
 **Flow:**
 ```
 lsp-client.js (React hook)
-  → Send LSP messages via forgeAPI.lspSend()
-    → Main Process forwards JSON-RPC to the bundled language server
+  → Checks forgeAPI.getLspStatus() / onLspStatus()
+  → When running, sends LSP messages via forgeAPI.lspSend()
+    → Main Process forwards JSON-RPC to the external language server
   → Receive diagnostics via forgeAPI.onLspReceive()
   → Display in Problems tab with line numbers
 ```
@@ -164,31 +162,6 @@ Print bed in Three.js:
   Camera default: elevated top-down looking at -Y
 ```
 
-## Terminal Integration (xterm.js + node-pty)
-
-**Components:**
-- **terminal.jsx** — xterm.js UI component with FitAddon
-- **electron/main.mjs** — IPC handlers for PTY spawn/write/resize/kill
-- **node-pty** — Native addon for pseudo-terminal (PowerShell/bash)
-
-**Flow:**
-```
-Terminal.jsx
-  → forgeAPI.spawnTerminal(cwd)
-    → IPC: 'terminal:spawn'
-      → Main Process: pty.spawn(shell, [], { cwd, cols, rows })
-      → Return terminalId
-  → forgeAPI.onTerminalData((data) => xterm.write(data))
-  → User types → xterm.onData → forgeAPI.writeTerminal(input)
-    → IPC: 'terminal:write' → ptyProcess.write(input)
-```
-
-**Features:**
-- Full ANSI color support
-- Resize handling (syncs terminal cols/rows with xterm UI)
-- Auto-cleanup on window close
-- Fallback message if node-pty fails to build
-
 ## State Management
 
 All state lives in `Forge3D.jsx` via `useState`. No external state library.
@@ -269,5 +242,5 @@ sliceResult: { gcodePath, time, filament, layers } | null
 mode: 'design' | 'print'       // currently always 'design'
 theme: 'dark' | 'light'
 currentTab: 'examples' | 'params' | 'workspace'
-bottomTab: 'console' | 'problems' | 'terminal'
+bottomTab: 'console' | 'problems'
 ```

@@ -12,7 +12,7 @@ assert.ok(start >= 0 && end > start, 'loadFileSnapshot callback not found');
 const callbackSource = source.slice(start, end);
 
 function flow({ code, savedCode, diskContent }) {
-  const calls = { pending: [], replaced: [], status: [] };
+  const calls = { pending: [], replaced: [], status: [], diff: [] };
   const env = {
     useCallback: (fn) => fn,
     forgeAPI: {
@@ -25,7 +25,7 @@ function flow({ code, savedCode, diskContent }) {
     replaceCodeWithoutHistory: (next) => calls.replaced.push(next),
     setPendingExternalSnapshot: (value) => calls.pending.push(value),
     setComparisonCode() {},
-    setShowDiffEditor() {},
+    setShowDiffEditor: (value) => calls.diff.push(value),
     setSavedCode() {},
     setCurrentFileName() {},
     setCurrentFilePath() {},
@@ -54,11 +54,12 @@ test('a real disk change under unsaved edits still asks the user to choose', asy
   assert.deepEqual(calls.replaced, [], 'the unsaved edit is kept until the user chooses');
 });
 
-test('a disk change with no unsaved edits reloads the file', async () => {
+test('a disk change with no unsaved edits reloads the file without trapping in diff view', async () => {
   const { load, calls } = flow({ code: 'cube(10);', savedCode: 'cube(10);', diskContent: 'cube(20);' });
   const result = await load('/models/part.scad');
   assert.equal(result.applied, true);
   assert.deepEqual(calls.replaced, ['cube(20);']);
+  assert.deepEqual(calls.diff, [false], 'clean reload should keep the normal editor visible');
 });
 
 test('the watch effects do not re-run on every edit', () => {

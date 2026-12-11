@@ -26,7 +26,6 @@ import StatusBar from "./forge3d/status-bar.jsx";
 import StartSidebar from "./forge3d/start-sidebar.jsx";
 import WorkspaceSidebar from "./forge3d/workspace-sidebar.jsx";
 import ParamsSidebar from "./forge3d/params-sidebar.jsx";
-import TerminalSidebar from "./forge3d/terminal-sidebar.jsx";
 import BottomPane from "./forge3d/bottom-pane.jsx";
 import ViewportPane from "./forge3d/viewport-pane.jsx";
 import DocsDrawer from "./forge3d/docs-drawer.jsx";
@@ -389,8 +388,6 @@ export default function Forge3D() {
   const [fitViewSignal, setFitViewSignal] = useState(0);
   const [theme, setTheme] = useState(initialWorkspace.theme || 'dark');
   const [startState, setStartState] = useState(initialWorkspace.startState || { search: '', sectionFilter: 'all' });
-  const [preferredShellId, setPreferredShellId] = useState(initialWorkspace.terminalPreferences?.preferredShellId || null);
-  const [terminalManagerState] = useState(initialWorkspace.terminalManagerState || {});
   const [currentRenderMeta, setCurrentRenderMeta] = useState({ profileId: null, sourceCode: null });
   const [renderDependencies, setRenderDependencies] = useState({ documentId: null, paths: [] });
   const appRef = useRef(null);
@@ -433,10 +430,6 @@ export default function Forge3D() {
   const [showDiffEditor, setShowDiffEditor] = useState(false);
   const [activeReference, setActiveReference] = useState(null);
   const [pendingExternalSnapshot, setPendingExternalSnapshot] = useState(null);
-  const [availableShells, setAvailableShells] = useState([]);
-  const [terminalState, setTerminalState] = useState({ status: 'idle', pid: null, cwd: null, shellId: null, shellLabel: null, error: null });
-  const [terminalResetToken, setTerminalResetToken] = useState(0);
-  const [terminalFocusToken, setTerminalFocusToken] = useState(0);
   const forgeAPI = requireForgeAPI();
 
   // ─── Phase 1 state ──────────────────────────────────────────────────
@@ -572,11 +565,6 @@ export default function Forge3D() {
       height === COLLAPSED_BOTTOM_PANEL_HEIGHT ? lastExpandedBottomHeightRef.current : height, maximum,
     ));
   }, []);
-
-  const focusTerminal = useCallback(() => {
-    expandBottomPanel();
-    setTerminalFocusToken((value) => value + 1);
-  }, [expandBottomPanel]);
 
   const renderTriggerRef = useRef(null);
   const replaceRenderLogs = useCallback((nextLogs) => {
@@ -1214,7 +1202,7 @@ export default function Forge3D() {
     setPendingExternalSnapshot(null);
     setCurrentFileName(snapshot.name || currentFileName);
     setCurrentFilePath(snapshot.filePath || filePath);
-    setShowDiffEditor(true);
+    setShowDiffEditor(false);
     setStatusMessage(
       reason === 'restore'
         ? `Loaded latest disk version of ${snapshot.name || currentFileName}`
@@ -1494,6 +1482,10 @@ export default function Forge3D() {
       setSavedCode(code);
       setComparisonCode(code);
       setPendingExternalSnapshot(null);
+      if (saved.filePath) {
+        const updatedRecent = await forgeAPI.addRecentFile?.(saved.filePath);
+        if (Array.isArray(updatedRecent)) setRecentFiles(updatedRecent);
+      }
       setStatusMessage(`Saved ${saved.name || suggestedName}`);
     } catch (error) {
       setStatusMessage(`Save failed: ${error.message}`);
@@ -1672,10 +1664,6 @@ export default function Forge3D() {
       currentFilePath,
       theme,
       startState,
-      terminalPreferences: {
-        preferredShellId,
-      },
-      terminalManagerState,
       renderProfile,
       panelLayout: {
         sidebarOpen,
@@ -1684,7 +1672,7 @@ export default function Forge3D() {
         bottomPanelHeight,
       },
     });
-  }, [activeTab, autoRun, bottomPanelHeight, code, comparisonCode, currentFileName, currentFilePath, editorWidth, preferredShellId, renderProfile, savedCode, sidebarOpen, sidebarTab, sidebarWidth, startState, terminalManagerState, theme, viewSettings]);
+  }, [activeTab, autoRun, bottomPanelHeight, code, comparisonCode, currentFileName, currentFilePath, editorWidth, renderProfile, savedCode, sidebarOpen, sidebarTab, sidebarWidth, startState, theme, viewSettings]);
 
   // ─── Load recent files & workspace on mount ──────────────────────────
   useEffect(() => {
@@ -1704,27 +1692,10 @@ export default function Forge3D() {
       if (Number.isFinite(value)) setZoomFactor(value);
     });
 
-    forgeAPI.listTerminalShells?.().then((payload) => {
-      const shells = payload?.shells || [];
-      setAvailableShells(shells);
-      if (!preferredShellId && payload?.defaultShellId) {
-        setPreferredShellId(payload.defaultShellId);
-      }
-    }).catch(() => {});
-
-    forgeAPI.getTerminalState?.().then((state) => {
-      if (state) setTerminalState(state);
-    }).catch(() => {});
-
-    const removeTerminalListener = forgeAPI.onTerminalState?.((state) => {
-      if (state) setTerminalState(state);
-    });
-
     return () => {
       removeZoomListener?.();
-      removeTerminalListener?.();
     };
-  }, [forgeAPI, preferredShellId]);
+  }, [forgeAPI]);
 
   useEffect(() => {
     if (!currentFilePath) {
@@ -1784,12 +1755,6 @@ export default function Forge3D() {
     });
     return () => removeListener?.();
   }, [forgeAPI]);
-
-  useEffect(() => {
-    if (availableShells.length === 0) return;
-    if (preferredShellId && availableShells.some((shell) => shell.id === preferredShellId)) return;
-    setPreferredShellId((current) => current || availableShells[0].id);
-  }, [availableShells, preferredShellId]);
 
   // ─── Parse @param annotations on code change ─────────────────────────
   useEffect(() => {
@@ -1988,7 +1953,7 @@ export default function Forge3D() {
   });
 
   // ─── LSP diagnostics (Problems tab) ───────────────────────────────────
-  useLSP(code, currentFilePath, setLspDiagnostics);
+  const { status: lspStatus } = useLSP(code, currentFilePath, setLspDiagnostics);
   const allErrors = [...result.errors, ...lspDiagnostics.errors];
   const allWarnings = [...result.warnings, ...lspDiagnostics.warnings];
 
@@ -2085,14 +2050,7 @@ export default function Forge3D() {
     if (nextTab === 'workspace' && workspaceFolder) {
       forgeAPI.listWorkspaceFiles().then(setWorkspaceFiles).catch(() => {});
     }
-    if (nextTab === 'terminal') {
-      setActiveTab('terminal');
-      expandBottomPanel();
-      if (terminalState?.status === 'running') {
-        focusTerminal();
-      }
-    }
-  }, [expandBottomPanel, focusTerminal, forgeAPI, sidebarTab, terminalState?.status, workspaceFolder]);
+  }, [forgeAPI, sidebarTab, workspaceFolder]);
 
   const handleChooseWorkspaceFolder = useCallback(async () => {
     const folder = await forgeAPI.setWorkspaceFolder();
@@ -2140,100 +2098,6 @@ export default function Forge3D() {
     setMode('design');
     setSidebarTab((current) => (current === 'assembly' ? 'workspace' : current));
     setStatusMessage('Returned to Design Mode');
-  }, []);
-
-  // An unsaved model has no folder, so the terminal opens in a session-owned
-  // folder holding a .scad copy of the code being rendered (or of the editor
-  // code when this document has not rendered yet).
-  const terminalSnapshotSourceCode = currentRenderMeta.sourceCode != null
-    && currentRenderMeta.documentId === designDocumentIdRef.current
-    ? currentRenderMeta.sourceCode
-    : null;
-  const latestCodeRef = useRef(code);
-  latestCodeRef.current = code;
-  const buildTerminalSnapshot = useCallback(() => {
-    if (projectWorkingDirectory) return undefined;
-    return {
-      name: currentFileName || DEFAULT_FILE_NAME,
-      code: terminalSnapshotSourceCode ?? latestCodeRef.current,
-    };
-  }, [currentFileName, projectWorkingDirectory, terminalSnapshotSourceCode]);
-
-  useEffect(() => {
-    const snapshot = buildTerminalSnapshot();
-    if (!snapshot || !forgeAPI.syncTerminalSnapshot) return;
-    Promise.resolve(forgeAPI.syncTerminalSnapshot(snapshot)).catch(() => {});
-  }, [buildTerminalSnapshot, forgeAPI]);
-
-  const ensureTerminalSession = useCallback(async (options = {}) => {
-    const payload = await forgeAPI.spawnTerminal({
-      cwd: options.cwd || projectWorkingDirectory,
-      snapshot: options.cwd ? undefined : buildTerminalSnapshot(),
-      shellId: preferredShellId || undefined,
-    });
-
-    if (!payload) return null;
-
-    if (payload.state) {
-      setTerminalState(payload.state);
-    }
-
-    if (payload.error) {
-      setStatusMessage(`Terminal: ${payload.error}`);
-      return payload;
-    }
-
-    if (!payload.reused) {
-      setTerminalResetToken((value) => value + 1);
-      setStatusMessage(`Terminal ready: ${payload.state?.shellLabel || 'shell'}`);
-    }
-
-    return payload;
-  }, [buildTerminalSnapshot, forgeAPI, preferredShellId, projectWorkingDirectory]);
-
-  const restartTerminalSession = useCallback(async (cwdOverride = null) => {
-    const payload = await forgeAPI.restartTerminal({
-      cwd: cwdOverride || projectWorkingDirectory,
-      snapshot: cwdOverride ? undefined : buildTerminalSnapshot(),
-      shellId: preferredShellId || undefined,
-    });
-
-    if (!payload) return null;
-
-    if (payload.state) {
-      setTerminalState(payload.state);
-    }
-
-    if (payload.error) {
-      setStatusMessage(`Terminal restart failed: ${payload.error}`);
-      return payload;
-    }
-
-    setTerminalResetToken((value) => value + 1);
-    setStatusMessage(`Terminal restarted: ${payload.state?.shellLabel || 'shell'}`);
-    return payload;
-  }, [buildTerminalSnapshot, forgeAPI, preferredShellId, projectWorkingDirectory]);
-
-  const handleKillTerminal = useCallback(async () => {
-    const state = await forgeAPI.killTerminal();
-    if (state) setTerminalState(state);
-    setStatusMessage('Terminal stopped');
-  }, [forgeAPI]);
-
-  const handleOpenTerminalTool = useCallback(async () => {
-    setSidebarTab('terminal');
-    setSidebarOpen(true);
-    setActiveTab('terminal');
-    expandBottomPanel();
-    const payload = await ensureTerminalSession();
-    if (payload?.state?.status === 'running') {
-      focusTerminal();
-    }
-  }, [ensureTerminalSession, expandBottomPanel, focusTerminal]);
-
-  const handlePreferredShellChange = useCallback((nextShellId) => {
-    setPreferredShellId(nextShellId || null);
-    setStatusMessage(nextShellId ? 'Terminal shell preference saved for the next restart' : 'Terminal shell preference cleared');
   }, []);
 
   const handleInsertStartItem = useCallback((item, explicitMode) => {
@@ -2513,7 +2377,6 @@ export default function Forge3D() {
                 { id: 'start', label: 'Start', icon: Icons.Spark },
                 { id: 'workspace', label: 'Workspace', icon: Icons.Folder },
                 { id: 'params', label: 'Params', icon: Icons.Sliders },
-                { id: 'terminal', label: 'Terminal', icon: Icons.Terminal },
               ]).map(({ id, icon: Icon, label }) => {
             const active = sidebarTab === id && sidebarOpen;
             return (
@@ -2575,9 +2438,7 @@ export default function Forge3D() {
                     ? 'Start'
                     : sidebarTab === 'workspace'
                       ? 'Workspace'
-                      : sidebarTab === 'terminal'
-                        ? 'Terminal'
-                        : 'Params'}
+                      : 'Params'}
               </div>
             </div>
             <div style={{ flex: 1, overflow: 'auto', padding: '10px' }}>
@@ -2621,20 +2482,6 @@ export default function Forge3D() {
                   recentFiles={recentFiles}
                   workspaceFiles={workspaceFiles}
                   workspaceFolder={workspaceFolder}
-                />
-              )}
-              {mode !== 'assembly' && sidebarTab === 'terminal' && (
-                <TerminalSidebar
-                  availableShells={availableShells}
-                  colors={colors}
-                  onKill={handleKillTerminal}
-                  onOpen={handleOpenTerminalTool}
-                  onPreferredShellChange={handlePreferredShellChange}
-                  onRestart={() => restartTerminalSession()}
-                  onRestartInProject={() => restartTerminalSession(projectWorkingDirectory)}
-                  preferredShellId={preferredShellId}
-                  sessionState={terminalState}
-                  suggestedProjectPath={projectWorkingDirectory}
                 />
               )}
               {mode !== 'assembly' && sidebarTab === 'params' && (
@@ -2694,7 +2541,7 @@ export default function Forge3D() {
           </div>
           <div style={{ flex: 1, background: colors.bgDarker, overflow: 'hidden', position: 'relative' }}>
             {mode !== 'assembly' && pendingExternalSnapshot && (
-              <div style={{ position: 'absolute', top: '10px', left: '10px', right: '10px', zIndex: 15, background: `${colors.warn}18`, border: `1px solid ${colors.warn}55`, borderRadius: '12px', padding: '10px 12px', display: 'flex', alignItems: 'center', gap: '10px', flexWrap: 'wrap' }}>
+              <div style={{ position: 'absolute', top: '10px', left: '10px', right: '10px', zIndex: 15, background: colors.bgPanel, border: `1px solid ${colors.warn}`, boxShadow: colors.viewportHudShadow, borderRadius: '10px', padding: '10px 12px', display: 'flex', alignItems: 'center', gap: '10px', flexWrap: 'wrap' }}>
                 <div style={{ color: colors.textSoft, fontSize: '12px', fontWeight: 700 }}>
                   Disk changed: {pendingExternalSnapshot.name || currentFileName}
                 </div>
@@ -2788,14 +2635,10 @@ export default function Forge3D() {
               collapsed={bottomPanelCollapsed}
               colors={colors}
               jumpToLine={jumpToLine}
+              lspStatus={lspStatus}
               onActiveTabChange={handleBottomTabChange}
-              onEnsureTerminalSession={ensureTerminalSession}
-              onFocusTerminal={focusTerminal}
               result={result}
               statusMessage={statusMessage}
-              terminalFocusToken={terminalFocusToken}
-              terminalResetToken={terminalResetToken}
-              terminalState={terminalState}
             />
           </div>
         </div>

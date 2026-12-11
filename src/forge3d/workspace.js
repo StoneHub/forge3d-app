@@ -19,12 +19,6 @@ const DEFAULT_START_STATE = {
   sectionFilter: 'all',
 };
 
-const DEFAULT_TERMINAL_PREFERENCES = {
-  preferredShellId: null,
-};
-
-const DEFAULT_TERMINAL_MANAGER_STATE = {};
-
 function escapeRegex(value) {
   return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 }
@@ -93,8 +87,6 @@ export function getDefaultWorkspace() {
     activeActivity: 'start',
     workbenchTab: 'console',
     startState: { ...DEFAULT_START_STATE },
-    terminalPreferences: { ...DEFAULT_TERMINAL_PREFERENCES },
-    terminalManagerState: { ...DEFAULT_TERMINAL_MANAGER_STATE },
     panelLayout: { ...DEFAULT_PANEL_LAYOUT },
   };
 }
@@ -130,8 +122,6 @@ export function loadWorkspace() {
         ...(parsed.startState || {}),
         sectionFilter: parsed.startState?.sectionFilter ?? parsed.startState?.kindFilter ?? 'all',
       },
-      terminalPreferences: { ...DEFAULT_TERMINAL_PREFERENCES, ...(parsed.terminalPreferences || {}) },
-      terminalManagerState: { ...DEFAULT_TERMINAL_MANAGER_STATE, ...(parsed.terminalManagerState || {}) },
     };
   } catch {
     return getDefaultWorkspace();

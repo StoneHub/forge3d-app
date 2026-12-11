@@ -29,7 +29,7 @@ test('catalog metadata points at the preview release without overstating it', ()
 
 test('public docs state platform limitations', () => {
   assert.match(readme, /ad-hoc integrity signature/i);
-  assert.match(readme, /packaged Windows support and macOS\/Linux binaries remain follow-up work/i);
+  assert.match(readme, /no binary is bundled/i);
   assert.match(changelog, /ad-hoc-signed, unnotarized/i);
 });
 
