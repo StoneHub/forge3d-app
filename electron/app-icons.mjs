@@ -3,7 +3,9 @@ import path from 'node:path'
 
 export function getAppIconPath({ appRoot, isPackaged, platform = process.platform }) {
   const name = platform === 'win32' ? 'icon.ico' : 'icon.png'
-  const iconPath = path.join(appRoot, isPackaged ? 'dist' : 'public', name)
+  // Icons live in build/ in the repo; electron-builder copies them into the
+  // package root during packaging.
+  const iconPath = path.join(appRoot, isPackaged ? 'build' : 'build', name)
   return fs.existsSync(iconPath) ? iconPath : undefined
 }
 

@@ -57,6 +57,15 @@ contextBridge.exposeInMainWorld('forgeAPI', {
     return () => ipcRenderer.removeListener('openscad:progress', handler)
   },
 
+  // Language Server Protocol status
+  detectLsp: () => ipcRenderer.invoke('lsp:detect'),
+  getLspStatus: () => ipcRenderer.invoke('lsp:getStatus'),
+  onLspStatus: (cb) => {
+    const handler = (_event, status) => cb(status)
+    ipcRenderer.on('lsp:status', handler)
+    return () => ipcRenderer.removeListener('lsp:status', handler)
+  },
+
   // Slicing with the installed PrusaSlicer (Electron-only)
   detectSlicer: (options) => ipcRenderer.invoke('slicer:detect', options),
   sliceModel: (payload) => ipcRenderer.invoke('slicer:slice', payload),
@@ -84,26 +93,6 @@ contextBridge.exposeInMainWorld('forgeAPI', {
     const handler = (_event, payload) => cb(payload)
     ipcRenderer.on('file:dependencyChanged', handler)
     return () => ipcRenderer.removeListener('file:dependencyChanged', handler)
-  },
-
-  // Terminal bridge (Electron-only)
-  listTerminalShells: () => ipcRenderer.invoke('terminal:listShells'),
-  getTerminalState: () => ipcRenderer.invoke('terminal:getState'),
-  spawnTerminal: (options) => ipcRenderer.invoke('terminal:spawn', options),
-  restartTerminal: (options) => ipcRenderer.invoke('terminal:restart', options),
-  syncTerminalSnapshot: (snapshot) => ipcRenderer.invoke('terminal:syncSnapshot', snapshot),
-  writeTerminal: (data) => ipcRenderer.invoke('terminal:write', data),
-  resizeTerminal: (cols, rows) => ipcRenderer.invoke('terminal:resize', cols, rows),
-  killTerminal: () => ipcRenderer.invoke('terminal:kill'),
-  onTerminalData: (cb) => {
-    const handler = (_event, data) => cb(data)
-    ipcRenderer.on('terminal:data', handler)
-    return () => ipcRenderer.removeListener('terminal:data', handler)
-  },
-  onTerminalState: (cb) => {
-    const handler = (_event, state) => cb(state)
-    ipcRenderer.on('terminal:state', handler)
-    return () => ipcRenderer.removeListener('terminal:state', handler)
   },
 
   // Viewport capture

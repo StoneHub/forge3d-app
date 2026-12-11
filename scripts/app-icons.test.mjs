@@ -8,16 +8,14 @@ import { getAppIconPath, setDevelopmentDockIcon } from '../electron/app-icons.mj
 
 const root = fileURLToPath(new URL('../', import.meta.url))
 
-test('runtime icon format matches the platform in source and packaged layouts', (t) => {
+test('runtime icon format matches the platform from the build directory', (t) => {
   const appRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'forge3d-icon-test-'))
   t.after(() => fs.rmSync(appRoot, { recursive: true, force: true }))
-  for (const directory of ['public', 'dist']) {
-    fs.mkdirSync(path.join(appRoot, directory))
-    for (const name of ['icon.png', 'icon.ico']) fs.writeFileSync(path.join(appRoot, directory, name), '')
-  }
+  fs.mkdirSync(path.join(appRoot, 'build'))
+  for (const name of ['icon.png', 'icon.ico']) fs.writeFileSync(path.join(appRoot, 'build', name), '')
   for (const isPackaged of [true, false]) {
     for (const [platform, filename] of [['darwin', 'icon.png'], ['linux', 'icon.png'], ['win32', 'icon.ico']]) {
-      assert.equal(getAppIconPath({ appRoot, isPackaged, platform }), path.join(appRoot, isPackaged ? 'dist' : 'public', filename))
+      assert.equal(getAppIconPath({ appRoot, isPackaged, platform }), path.join(appRoot, 'build', filename))
     }
   }
 })
@@ -26,7 +24,7 @@ test('source macOS sessions set the Dock to the existing Forge3D PNG', () => {
   const calls = []
   const app = { isPackaged: false, dock: { setIcon: (icon) => calls.push(icon) } }
   assert.equal(setDevelopmentDockIcon({ app, appRoot: root, platform: 'darwin' }), true)
-  assert.deepEqual(calls, [path.join(root, 'public', 'icon.png')])
+  assert.deepEqual(calls, [path.join(root, 'build', 'icon.png')])
   assert.equal(fs.readFileSync(calls[0]).subarray(0, 8).toString('hex'), '89504e470d0a1a0a')
 })
 

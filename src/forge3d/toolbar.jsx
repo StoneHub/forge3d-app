@@ -92,8 +92,8 @@ export default function ForgeToolbar({
       </div>
 
       <div style={{ display: 'flex', alignItems: 'center', gap: '8px', WebkitAppRegion: 'no-drag' }}>
-        <button onClick={onThemeToggle} style={{ background: 'none', border: 'none', color: colors.textMuted, cursor: 'pointer', fontSize: '12px', WebkitAppRegion: 'no-drag' }}>
-          {theme === 'dark' ? '☀️' : '🌙'}
+        <button onClick={onThemeToggle} title={theme === 'dark' ? 'Switch to light theme' : 'Switch to dark theme'} aria-label={theme === 'dark' ? 'Switch to light theme' : 'Switch to dark theme'} style={{ background: 'none', border: 'none', color: colors.textMuted, cursor: 'pointer', display: 'inline-flex', alignItems: 'center', padding: '4px', WebkitAppRegion: 'no-drag' }}>
+          {theme === 'dark' ? <Icons.Sun /> : <Icons.Moon />}
         </button>
         {mode === 'assembly' ? (
           <button onClick={onReturnToDesignMode} style={{ background: `${colors.bgDarker}cc`, border: `1px solid ${colors.border}`, color: colors.textSoft, padding: '5px 10px', borderRadius: '6px', cursor: 'pointer', fontSize: '12px', fontWeight: 700, WebkitAppRegion: 'no-drag' }}>Design Mode</button>
@@ -119,7 +119,7 @@ export default function ForgeToolbar({
         )}
         <button onClick={onResetView} style={{ background: `${colors.bgDarker}cc`, border: `1px solid ${colors.border}`, color: colors.textSoft, padding: '5px 10px', borderRadius: '6px', cursor: 'pointer', fontSize: '12px', fontWeight: 700, WebkitAppRegion: 'no-drag' }}>Reset View</button>
         {mode === 'design' && (building ? (
-          <button onClick={onCancelBuild} style={{ background: 'linear-gradient(135deg,#e57373,#ef5350)', border: 'none', color: '#fff', padding: '5px 14px', borderRadius: '6px', cursor: 'pointer', display: 'flex', alignItems: 'center', gap: '5px', fontSize: '12px', fontWeight: 700, WebkitAppRegion: 'no-drag' }}>⏹ Cancel</button>
+          <button onClick={onCancelBuild} style={{ background: 'linear-gradient(135deg,#e57373,#ef5350)', border: 'none', color: '#fff', padding: '5px 14px', borderRadius: '6px', cursor: 'pointer', display: 'flex', alignItems: 'center', gap: '5px', fontSize: '12px', fontWeight: 700, WebkitAppRegion: 'no-drag' }}><Icons.Stop /> Cancel</button>
         ) : (
           <button onClick={onRunCode} style={{ background: 'linear-gradient(135deg,#4fc3f7,#4dd0e1)', border: 'none', color: '#111', padding: '5px 14px', borderRadius: '6px', cursor: 'pointer', display: 'flex', alignItems: 'center', gap: '5px', fontSize: '12px', fontWeight: 700, WebkitAppRegion: 'no-drag' }}><Icons.Play /> Build</button>
         ))}

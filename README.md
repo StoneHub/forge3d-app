@@ -68,7 +68,7 @@ npm run build
 npm run capture:release-screenshot
 ```
 
-> **Build requirements:** Node.js 22, npm 10, OpenSCAD, Python 3.x with `setuptools` where needed, and native build tools for `node-pty`.
+> **Build requirements:** Node.js 22, npm 10, and OpenSCAD. No native C++ compiler or Python toolchain is required.
 
 See the [Windows build and smoke test runbook](docs/BUILD-WINDOWS.md) for the CI-matching Node/npm toolchain, NSIS packaging, and native render/export check.
 
@@ -82,10 +82,9 @@ See the [Windows build and smoke test runbook](docs/BUILD-WINDOWS.md) for the CI
 - **[Math Lab](docs/math-lab.md)** — six original, editable studies in knots, recursion, wave interference, polar curves, phyllotaxis, and ruled surfaces (current source)
 - **Smart templates** — categorized OpenSCAD templates with safe append, cursor, and replace workflows
 - **Resilient params workflow** — top-level params are detected anywhere in the file, including after appended template blocks
-- **OpenSCAD LSP on Windows development builds** — diagnostics appear in Problems as you type; packaged Windows support and macOS/Linux binaries remain follow-up work
+- **Optional external OpenSCAD LSP** — auto-detects a user-installed `openscad-language-server` (`FORGE3D_LSP_BIN` or `PATH`) on macOS, Windows, and Linux; no binary is bundled. When absent, OpenSCAD render diagnostics still populate Problems
 - **Syntax-highlighted editor** — bracket matching, auto-close, auto-indent, tab-to-spaces
 - **Three.js viewport** — orbit (LMB), pan (RMB), zoom (scroll), grid, axes, edge overlay, dimensions
-- **Embedded terminal** — PowerShell/bash terminal pane for running commands in workspace folder
 - **Workspace helpers** — recent files, workspace browser, and parameter jump-to-source links
 - **STL export** — one-click export of the rendered geometry
 - **[GRBL G-code export](docs/cnc-gcode-export.md)** — pocket and through-cut toolpaths with holding tabs for 2.5D parts on a CNC router
@@ -118,10 +117,9 @@ The packaged Mac demo renders three OpenSCAD part sources, creates 51 additional
 ```
 forge3d-app/
 ├── electron/
-│   ├── main.mjs                    # IPC: native render, file dialogs, LSP
-│   ├── preload.cjs                 # Context bridge
-│   └── bin/
-│       └── openscad-language-server.exe
+│   ├── main.mjs                    # IPC: native render, file dialogs, optional LSP
+│   ├── lsp-bin.mjs                 # External openscad-language-server discovery
+│   └── preload.cjs                 # Context bridge
 ├── src/
 │   ├── Forge3D.jsx                 # Main UI
 │   └── forge3d/
@@ -129,14 +127,13 @@ forge3d-app/
 │       ├── assembly-sidebar.jsx    # Assembly workflow controls
 │       ├── renderer.js             # Three.js viewport
 │       ├── editor.jsx              # Code editor
-│       ├── lsp-client.js           # LSP hook
+│       ├── lsp-client.js           # Optional external LSP hook
 │       ├── params-sidebar.jsx      # Param controls and jump-to-source
 │       ├── start-sidebar.jsx       # Start panel with examples/templates
 │       ├── stl-parser.js           # Binary + ASCII STL
 │       ├── gcode-export.js         # 2.5D CAM planning + GRBL G-code
 │       ├── cam-geometry.js         # Mesh sections + polygon offsets
-│       ├── interpreter.js          # Tokenizer (syntax highlight only)
-│       ├── terminal.jsx            # Embedded terminal
+│       ├── interpreter.js          # OpenSCAD keyword/builtin tables for syntax highlighting
 │       ├── workspace-sidebar.jsx   # Recent files + workspace browser
 │       └── workspace.js            # localStorage persistence
 ├── public/fonts/                   # Liberation Sans TTFs
@@ -152,10 +149,9 @@ forge3d-app/
 ## Roadmap
 
 - [x] Native OpenSCAD binary render (Electron IPC)
-- [x] OpenSCAD LSP diagnostics (Problems tab)
+- [x] Optional external OpenSCAD LSP diagnostics (Problems tab)
 - [x] STL export, file open/save with native dialogs
 - [x] Automatic dimension brackets with CAD-style measurements
-- [x] Embedded terminal pane (PowerShell/bash)
 - [x] Recent files menu + workspace folder browser
 - [x] Enhanced Params tab with slider/input UI from `// @param` annotations
 - [x] Smart templates with safe append / cursor / replace modes
