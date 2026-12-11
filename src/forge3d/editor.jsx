@@ -82,12 +82,12 @@ function createSymbolDecorations(monaco, code) {
 
     const color =
       symbol.kind === 'module'
-        ? '#4fc3f7'
+        ? '#f07a45'
         : symbol.kind === 'function'
-          ? '#81c784'
+          ? '#6ee7b7'
           : symbol.kind === 'template'
-            ? '#ffb74d'
-            : '#8a8baa';
+            ? '#fbbf24'
+            : '#8a91a0';
 
     return {
       range: new monaco.Range(symbol.startLine, 1, symbol.startLine, 1),
@@ -422,7 +422,7 @@ export const CodeEditor = forwardRef(function CodeEditor({
     <div ref={containerRef} style={{ position: 'relative', height: '100%' }}>
       <style>{`
         .forge3d-symbol-module {
-          border-left: 3px solid #4fc3f7;
+          border-left: 3px solid #f07a45;
           margin-left: 6px;
         }
         .forge3d-symbol-function {

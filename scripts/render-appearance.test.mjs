@@ -44,6 +44,6 @@ test('shares slider limits and themed viewport backgrounds with the controls and
   assert.deepEqual(getViewportBackgroundStops(colors, 'missing'), colors.viewportBackgrounds.studio);
   assert.equal(
     getViewportBackgroundGradient(colors, 'dark'),
-    'linear-gradient(180deg,#1e2937 0%, #121923 56%, #080b10 100%)',
+    'linear-gradient(180deg,#181c22 0%, #111419 56%, #0a0c10 100%)',
   );
 });

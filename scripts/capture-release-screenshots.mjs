@@ -55,17 +55,20 @@ await mkdir(path.dirname(outputPath), { recursive: true });
 await ensureOpenScadRunnable();
 
 await new Promise((resolve, reject) => {
+  const childEnv = {
+    ...process.env,
+    FORGE3D_SKIP_START_PREVIEWS: '1',
+    FORGE3D_RELEASE_SCREENSHOT: '1',
+    FORGE3D_RELEASE_SCREENSHOT_SCAD: scadPath,
+    FORGE3D_RELEASE_SCREENSHOT_OUTPUT: outputPath,
+    ...(process.platform === 'linux' ? { ELECTRON_DISABLE_SANDBOX: '1' } : {}),
+    ...(forceRosetta ? { FORGE3D_OPENSCAD_ARCH: 'x86_64' } : {}),
+  };
+  delete childEnv.ELECTRON_RUN_AS_NODE;
+
   const child = spawn(electronBin, ['.', '--skip-start-previews'], {
     cwd: repoRoot,
-    env: {
-      ...process.env,
-      FORGE3D_SKIP_START_PREVIEWS: '1',
-      FORGE3D_RELEASE_SCREENSHOT: '1',
-      FORGE3D_RELEASE_SCREENSHOT_SCAD: scadPath,
-      FORGE3D_RELEASE_SCREENSHOT_OUTPUT: outputPath,
-      ...(process.platform === 'linux' ? { ELECTRON_DISABLE_SANDBOX: '1' } : {}),
-      ...(forceRosetta ? { FORGE3D_OPENSCAD_ARCH: 'x86_64' } : {}),
-    },
+    env: childEnv,
     stdio: 'inherit',
   });
 
