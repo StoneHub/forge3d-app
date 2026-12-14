@@ -1,0 +1,48 @@
+name: Deploy forge3d.space
+
+on:
+  push:
+    branches:
+      - main
+    paths:
+      - "site/**"
+      - "firebase.json"
+      - ".firebaserc"
+      - ".github/workflows/deploy-site.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  id-token: write
+
+concurrency:
+  group: firebase-hosting-forge3d-space-live
+  cancel-in-progress: false
+
+env:
+  FIREBASE_CLI_DISABLE_UPDATE_CHECK: "true"
+  FIREBASE_PROJECT_ID: possible-haven-471616-f0
+  FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: "true"
+
+jobs:
+  deploy:
+    name: Deploy forge3d.space
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Authenticate to Google Cloud
+        uses: google-github-actions/auth@v3
+        with:
+          workload_identity_provider: projects/163912293821/locations/global/workloadIdentityPools/github-actions/providers/monroes-tech
+          service_account: github-action-monroes-tech@possible-haven-471616-f0.iam.gserviceaccount.com
+          create_credentials_file: true
+          export_environment_variables: true
+
+      - name: Deploy forge3d.space
+        run: npx --yes firebase-tools@15.18.0 deploy --only hosting:forge3d-site --project "$FIREBASE_PROJECT_ID" --non-interactive
