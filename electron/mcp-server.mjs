@@ -4,6 +4,7 @@ import { createRequire } from 'node:module'
 import { fileURLToPath } from 'node:url'
 import path from 'node:path'
 import fs from 'node:fs'
+import os from 'node:os'
 import { MAX_PENDING_CALLS, startStdioServer } from './mcp-protocol.mjs'
 
 const require = createRequire(import.meta.url)
@@ -21,6 +22,7 @@ export function createElectronBridge(child, {
   let closed = false
   let fatalError = null
   let exited = false
+  let sessionRoot = null
   let shutdownTimer = null
   let killTimer = null
   let finish
@@ -34,10 +36,27 @@ export function createElectronBridge(child, {
     }
     pending.clear()
   }
+  function cleanupSessionProfile() {
+    if (!sessionRoot) return
+    const target = sessionRoot
+    sessionRoot = null
+    try {
+      const tmpRoot = fs.realpathSync(os.tmpdir())
+      const resolved = fs.realpathSync(target)
+      if (path.dirname(resolved) !== tmpRoot || !path.basename(resolved).startsWith('forge3d-mcp-')) return
+      // Keep exported STLs intact for the MCP client to copy; remove unused profile dirs.
+      if (fs.existsSync(path.join(resolved, 'exports'))) {
+        fs.rmSync(path.join(resolved, 'profile'), { recursive: true, force: true })
+      } else {
+        fs.rmSync(resolved, { recursive: true, force: true })
+      }
+    } catch { /* Best-effort temp cleanup after child exit. */ }
+  }
   function finishShutdown() {
     clearTimeout(startupTimer)
     clearTimeout(shutdownTimer)
     clearTimeout(killTimer)
+    cleanupSessionProfile()
     finish()
   }
   function close(reason = new Error('Forge3D session closed')) {
@@ -82,6 +101,7 @@ export function createElectronBridge(child, {
     if (message.type === 'forge3d:mcp:ready') {
       if (ready) return
       ready = true
+      if (typeof message.sessionRoot === 'string' && message.sessionRoot) sessionRoot = message.sessionRoot
       clearTimeout(startupTimer)
       for (const [id, entry] of pending) send(entry, id)
       return
@@ -151,27 +171,72 @@ export function launchMcpServer({
   delete childEnv.ELECTRON_RUN_AS_NODE
   delete childEnv.FORGE3D_MCP_HEADLESS
   if (headless) childEnv.FORGE3D_MCP_HEADLESS = '1'
-  const child = spawnProcess(executable, args, {
-    cwd: appRoot, env: childEnv, stdio: ['ignore', 'pipe', 'pipe', 'ipc'], shell: false,
-  })
-  // Electron and native tools are chatty. Stdout belongs exclusively to MCP.
-  child.stdout?.pipe(diagnostics, { end: false })
-  child.stderr?.pipe(diagnostics, { end: false })
+  // Launch Electron lazily on the first tool call so MCP clients that only
+  // connect to initialize and discover tools do not leave an idle Electron
+  // process (and GPU helper) running in the background. Once started, a
+  // connection owns at most one isolated session and never silently respawns
+  // after exit or failure (which would reset document revisions).
+  let child = null
+  let bridge = null
+  let closed = false
+  let fatalError = null
+  let finish
+  const finished = new Promise((resolve) => { finish = resolve })
   let server
-  const bridge = createElectronBridge(child, {
-    ...bridgeOptions,
-    onFatal(error) {
-      diagnostics.write(`[Forge3D MCP] ${error.message}\n`)
-      // Let pending request rejections produce their MCP error result first.
-      setImmediate(() => server?.close(error))
-    },
-  })
+
+  function ensureBridge() {
+    if (closed) throw fatalError || new Error('Forge3D session closed')
+    if (bridge) return bridge
+    let spawned
+    try {
+      spawned = spawnProcess(executable, args, {
+        cwd: appRoot, env: childEnv, stdio: ['ignore', 'pipe', 'pipe', 'ipc'], shell: false,
+      })
+    } catch (error) {
+      const failure = new Error(`Could not start Forge3D: ${error.message}`)
+      fatalError = failure
+      diagnostics.write(`[Forge3D MCP] ${failure.message}\n`)
+      setImmediate(() => server?.close(failure))
+      throw failure
+    }
+    child = spawned
+    // Electron and native tools are chatty. Stdout belongs exclusively to MCP.
+    child.stdout?.pipe(diagnostics, { end: false })
+    child.stderr?.pipe(diagnostics, { end: false })
+    bridge = createElectronBridge(child, {
+      ...bridgeOptions,
+      onFatal(error) {
+        fatalError = error
+        diagnostics.write(`[Forge3D MCP] ${error.message}\n`)
+        // Let pending request rejections produce their MCP error result first.
+        setImmediate(() => server?.close(error))
+      },
+    })
+    return bridge
+  }
+
   server = startStdioServer({
     input, output, serverVersion,
-    callTool: (name, args) => bridge.callTool(name, args),
-    onClose: (reason) => { void bridge.close(reason) },
+    callTool: (name, args) => {
+      try {
+        return ensureBridge().callTool(name, args)
+      } catch (error) {
+        return Promise.reject(error)
+      }
+    },
+    onClose: (reason) => {
+      if (closed) return
+      closed = true
+      if (!bridge) { finish(); return }
+      void bridge.close(reason).then(finish)
+    },
   })
-  return { child, close: server.close, finished: bridge.finished, get error() { return bridge.error } }
+  return {
+    get child() { return child },
+    close: server.close,
+    finished,
+    get error() { return bridge?.error ?? fatalError },
+  }
 }
 
 export function parseLauncherArgs(argv) {
@@ -211,9 +276,11 @@ async function main() {
   const stop = () => server.close()
   process.once('SIGINT', stop)
   process.once('SIGTERM', stop)
+  process.once('SIGHUP', stop)
   await server.finished
   process.removeListener('SIGINT', stop)
   process.removeListener('SIGTERM', stop)
+  process.removeListener('SIGHUP', stop)
   if (server.error) process.exitCode = 1
 }
 

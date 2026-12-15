@@ -285,6 +285,8 @@ export function useThreeRenderer({
       displayMeshes: [],
       assemblyMeshes: new Map(),
       frameId: null,
+      disposed: false,
+      requestRender: () => {},
     };
     applyViewportAppearance(resources, theme, appearance);
     [resources.grid, resources.axes, resources.printBedRoot, resources.slicePreviewRoot, resources.selectionRoot, resources.gizmoRoot, resources.measureRoot, resources.dimRoot].forEach((item) => {
@@ -362,6 +364,7 @@ export function useThreeRenderer({
         }
         applyAssemblyTransform(mesh, interaction.next);
         syncSelection(resources, { parts: current.assemblyScene.parts.map((candidate) => candidate.id === part.id ? { ...candidate, transform: interaction.next } : candidate) }, part.id, theme);
+        resources.requestRender();
         return;
       }
       if (!cameraStateRef.current.down) return;
@@ -384,6 +387,7 @@ export function useThreeRenderer({
         cameraStateRef.current.phi = Math.max(-1.5, Math.min(1.5, cameraStateRef.current.phi + dy * 0.01));
       }
       updateCamera(camera, cameraStateRef.current);
+      resources.requestRender();
     };
     const onMouseUp = (event) => {
       const interaction = interactionRef.current;
@@ -407,6 +411,7 @@ export function useThreeRenderer({
       event.preventDefault();
       cameraStateRef.current.dist = Math.max(3, Math.min(MAX_CAMERA_DISTANCE, cameraStateRef.current.dist * (1 + event.deltaY * 0.001)));
       updateCamera(camera, cameraStateRef.current);
+      resources.requestRender();
     };
     const onContextMenu = (event) => {
       event.preventDefault();
@@ -422,22 +427,42 @@ export function useThreeRenderer({
       else camera.clearViewOffset();
       camera.updateProjectionMatrix();
       renderer.setSize(width, height, false);
+      resources.requestRender();
     };
+    const renderFrame = () => {
+      resources.frameId = null;
+      if (resources.disposed) return;
+      updateInfiniteGridPosition(resources.grid, cameraStateRef.current.panX, cameraStateRef.current.panZ);
+      camera.updateMatrixWorld();
+      updateMeasurementOverlay(resources.measureRoot, camera, canvas.clientWidth, canvas.clientHeight);
+      updateMeasurementOverlay(resources.dimRoot, camera, canvas.clientWidth, canvas.clientHeight);
+      renderer.render(nextScene, camera);
+    };
+    const requestRender = () => {
+      if (resources.disposed || resources.frameId !== null) return;
+      resources.frameId = requestAnimationFrame(renderFrame);
+    };
+    const onContextRestored = () => {
+      requestRender();
+    };
+    resources.requestRender = requestRender;
     resources.applyViewInset = onResize;
     canvas.addEventListener('mousedown', onMouseDown);
     window.addEventListener('mousemove', onMouseMove);
     window.addEventListener('mouseup', onMouseUp);
     canvas.addEventListener('wheel', onWheel, { passive: false });
     canvas.addEventListener('contextmenu', onContextMenu);
+    canvas.addEventListener('webglcontextrestored', onContextRestored);
     window.addEventListener('resize', onResize);
     const resizeObserver = typeof ResizeObserver === 'function' ? new ResizeObserver(() => onResize()) : null;
     resizeObserver?.observe(resizeTarget);
-    const animate = () => { resources.frameId = requestAnimationFrame(animate); updateInfiniteGridPosition(resources.grid, cameraStateRef.current.panX, cameraStateRef.current.panZ); camera.updateMatrixWorld(); updateMeasurementOverlay(resources.measureRoot, camera, canvas.clientWidth, canvas.clientHeight); updateMeasurementOverlay(resources.dimRoot, camera, canvas.clientWidth, canvas.clientHeight); renderer.render(nextScene, camera); };
-    animate();
+    // Render on demand instead of spinning a continuous RAF loop when idle.
+    onResize();
     const resizeTimeoutId = window.setTimeout(onResize, 50);
     return () => {
+      resources.disposed = true;
       window.clearTimeout(resizeTimeoutId);
-      cancelAnimationFrame(resources.frameId);
+      if (resources.frameId !== null) cancelAnimationFrame(resources.frameId);
       resizeObserver?.disconnect();
       clearOverlay(resources.measureRoot);
       clearOverlay(resources.dimRoot);
@@ -451,6 +476,7 @@ export function useThreeRenderer({
       window.removeEventListener('mouseup', onMouseUp);
       canvas.removeEventListener('wheel', onWheel);
       canvas.removeEventListener('contextmenu', onContextMenu);
+      canvas.removeEventListener('webglcontextrestored', onContextRestored);
       window.removeEventListener('resize', onResize);
       resourcesRef.current = null;
     };
@@ -554,6 +580,7 @@ export function useThreeRenderer({
       if (resources.printBedRoot.children.length) fitBox.union(new THREE.Box3().setFromObject(resources.printBedRoot));
       if (!fitBox.isEmpty()) frameBoundingBox(resources.camera, cameraStateRef.current, fitBox);
     }
+    resources.requestRender();
   }, [mode, viewSettings, stlGeometry, assemblyScene, selectedPartId, measurement, holeTool, holePreview, resetViewSignal, fitViewSignal, theme, designPrintBed]);
 
   useEffect(() => { resourcesRef.current?.applyViewInset?.(); }, [scene, viewInsetRight]);
@@ -565,10 +592,14 @@ export function useThreeRenderer({
     const resources = resourcesRef.current;
     if (!resources) return;
     clearOverlay(resources.slicePreviewRoot);
-    if (!sliceToolpath || !stlGeometry) return;
+    if (!sliceToolpath || !stlGeometry) {
+      resources.requestRender();
+      return;
+    }
     if (!stlGeometry.boundingBox) stlGeometry.computeBoundingBox();
     const lines = createSlicePreview(sliceToolpath, { modelBox: stlGeometry.boundingBox, bedCenter: sliceBedCenter });
     if (lines) resources.slicePreviewRoot.add(lines);
+    resources.requestRender();
   }, [scene, sliceToolpath, sliceBedCenter, stlGeometry]);
 
   useEffect(() => {
@@ -579,7 +610,8 @@ export function useThreeRenderer({
     // is never drawn, and the mesh stays "visible" so STL export still works.
     const hideModel = Boolean(sliceToolpath && resources.slicePreviewRoot.children.length && !slicePreview?.showModel);
     resources.designRoot.traverse((object) => object.layers.set(hideModel ? 1 : 0));
-  });
+    resources.requestRender();
+  }, [scene, sliceToolpath, slicePreview?.layer, slicePreview?.showModel, mode, viewSettings, stlGeometry, theme]);
 
   return scene;
 }

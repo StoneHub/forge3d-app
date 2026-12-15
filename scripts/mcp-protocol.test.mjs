@@ -326,7 +326,7 @@ test('spawn and IPC failures reject pending requests and terminate cleanly', asy
   await second.bridge.finished
 })
 
-test('launcher uses shell-free isolated child IPC and routes all child logs to stderr', async (t) => {
+test('launcher defers Electron spawn until first tool call, uses shell-free isolated child IPC, and routes all child logs to stderr', async (t) => {
   const child = new MockChild()
   const input = new PassThrough()
   const output = new PassThrough()
@@ -340,6 +340,14 @@ test('launcher uses shell-free isolated child IPC and routes all child logs to s
     spawnProcess: (...args) => { launch = args; return child },
   })
   t.after(async () => { server.close(); await server.finished })
+  input.write(`${JSON.stringify(init())}\n${JSON.stringify(initialized)}\n${JSON.stringify(request('list', 'tools/list'))}\n`)
+  await until(() => stdout().trim().split('\n').length === 2)
+  assert.equal(JSON.parse(stdout().trim().split('\n')[0]).result.serverInfo.name, 'forge3d')
+  assert.equal(launch, undefined, 'initialize and tools/list must not spawn Electron')
+  assert.equal(server.child, null)
+  input.write(`${JSON.stringify(request('call-1', 'tools/call', { name: 'forge3d_get_model' }))}\n`)
+  await until(() => launch !== undefined, 'lazy child spawn')
+  assert.equal(server.child, child)
   assert.equal(launch[0], '/path with spaces/electron')
   assert.deepEqual(launch[1], [APP_ROOT])
   assert.equal(launch[2].shell, false)
@@ -351,15 +359,58 @@ test('launcher uses shell-free isolated child IPC and routes all child logs to s
   assert.equal(launch[2].env.FORGE3D_MCP_HEADLESS, undefined, 'visible unless --headless')
   child.stdout.write('renderer chatter\n')
   child.stderr.write('native diagnostic\n')
-  input.write(`${JSON.stringify(init())}\n`)
-  await until(() => stdout().length)
-  assert.equal(JSON.parse(stdout()).result.serverInfo.name, 'forge3d')
+  await until(() => /native diagnostic/.test(stderr()))
   assert.match(stderr(), /renderer chatter/)
   assert.match(stderr(), /native diagnostic/)
   assert.doesNotMatch(stdout(), /chatter|diagnostic/)
   input.end()
   await server.finished
   assert.equal(child.sent.at(-1).type, 'forge3d:mcp:shutdown')
+})
+
+test('idle MCP discovery sessions exit cleanly without ever spawning Electron', async (t) => {
+  const input = new PassThrough()
+  const output = new PassThrough()
+  const diagnostics = new PassThrough()
+  const stdout = capture(output)
+  let spawns = 0
+  const server = launchMcpServer({
+    input, output, diagnostics, electronPath: '/electron',
+    spawnProcess: () => { spawns++; throw new Error('Should not spawn') },
+  })
+  t.after(async () => { server.close(); await server.finished })
+  input.write(`${JSON.stringify(init())}\n${JSON.stringify(initialized)}\n${JSON.stringify(request('ping', 'ping'))}\n${JSON.stringify(request('list', 'tools/list'))}\n`)
+  await until(() => stdout().trim().split('\n').length === 3)
+  assert.equal(spawns, 0)
+  assert.equal(server.child, null)
+  input.end()
+  await server.finished
+  assert.equal(spawns, 0)
+  assert.equal(server.error, null)
+})
+
+test('launcher never silently respawns a second Electron session after child exit', async (t) => {
+  const child = new MockChild()
+  const input = new PassThrough()
+  const output = new PassThrough()
+  const diagnostics = new PassThrough()
+  const stdout = capture(output)
+  let spawns = 0
+  const server = launchMcpServer({
+    input, output, diagnostics, electronPath: '/electron',
+    spawnProcess: () => { spawns++; return child },
+  })
+  t.after(async () => { server.close(); await server.finished })
+  input.write(`${JSON.stringify(init())}\n${JSON.stringify(initialized)}\n${JSON.stringify(request('call-1', 'tools/call', { name: 'forge3d_get_model' }))}\n`)
+  await until(() => spawns === 1)
+  child.exit(1)
+  await server.finished
+  assert.equal(spawns, 1)
+  assert.match(server.error?.message || '', /Forge3D exited/)
+  input.write(`${JSON.stringify(request('call-2', 'tools/call', { name: 'forge3d_get_model' }))}\n`)
+  await delay(10)
+  assert.equal(spawns, 1)
+  assert.equal(stdout().trim().split('\n').length, 2)
 })
 
 test('real child process IPC round trip and stdin EOF shutdown are clean', async (t) => {
@@ -435,6 +486,8 @@ test('packaged launcher spawns only the selected executable while preserving IPC
     spawnProcess: (...args) => { launch = args; return child },
   })
   t.after(async () => { server.close(); await server.finished })
+  input.write(`${JSON.stringify(init())}\n${JSON.stringify(initialized)}\n${JSON.stringify(request('call-1', 'tools/call', { name: 'forge3d_get_model' }))}\n`)
+  await until(() => launch !== undefined, 'packaged lazy spawn')
   assert.equal(launch[0], appPath)
   assert.deepEqual(launch[1], [])
   assert.equal(launch[2].shell, false)
@@ -536,15 +589,40 @@ test('standalone companion layout runs packaged IPC without Electron dependency 
   assert.equal(sourceMode.stdout, '')
 })
 
+test('Electron bridge cleans up unused temp profile on exit while preserving exported STLs', async (t) => {
+  const unused = await fs.mkdtemp(path.join(os.tmpdir(), 'forge3d-mcp-'))
+  await fs.mkdir(path.join(unused, 'profile'))
+  t.after(() => fs.rm(unused, { recursive: true, force: true }))
+  const first = bridgeFixture(t)
+  first.child.emit('message', { type: 'forge3d:mcp:ready', sessionRoot: unused })
+  await first.bridge.close()
+  await assert.rejects(fs.access(unused), { code: 'ENOENT' })
+
+  const withExport = await fs.mkdtemp(path.join(os.tmpdir(), 'forge3d-mcp-'))
+  await fs.mkdir(path.join(withExport, 'profile'))
+  await fs.mkdir(path.join(withExport, 'exports'))
+  const stlPath = path.join(withExport, 'exports', 'part.stl')
+  await fs.writeFile(stlPath, 'solid part\nendsolid part\n')
+  t.after(() => fs.rm(withExport, { recursive: true, force: true }))
+  const second = bridgeFixture(t)
+  second.child.emit('message', { type: 'forge3d:mcp:ready', sessionRoot: withExport })
+  await second.bridge.close()
+  await assert.rejects(fs.access(path.join(withExport, 'profile')), { code: 'ENOENT' })
+  assert.equal(await fs.readFile(stlPath, 'utf8'), 'solid part\nendsolid part\n')
+})
+
 test('--headless asks the child for a hidden window, and only when requested', async (t) => {
   for (const [headless, env, expected] of [[true, {}, '1'], [false, { FORGE3D_MCP_HEADLESS: '1' }, undefined]]) {
     const child = new MockChild()
+    const input = new PassThrough()
     let launch
     const server = launchMcpServer({
-      input: new PassThrough(), output: new PassThrough(), diagnostics: new PassThrough(),
+      input, output: new PassThrough(), diagnostics: new PassThrough(),
       electronPath: '/electron', env, headless,
       spawnProcess: (...args) => { launch = args; return child },
     })
+    input.write(`${JSON.stringify(init())}\n${JSON.stringify(initialized)}\n${JSON.stringify(request('call-1', 'tools/call', { name: 'forge3d_get_model' }))}\n`)
+    await until(() => launch !== undefined, `headless=${headless} spawn`)
     assert.equal(launch[2].env.FORGE3D_MCP_HEADLESS, expected, `headless=${headless}`)
     server.close()
     await server.finished
