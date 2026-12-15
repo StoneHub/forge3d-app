@@ -36,7 +36,7 @@ export function installMcpBridge({ ipcMain, getWindow, sessionRoot, getNativeRen
     if (closed || event.sender !== getWindow()?.webContents) return
     ready = true
     hasBeenReady = true
-    send({ type: 'forge3d:mcp:ready' })
+    send({ type: 'forge3d:mcp:ready', sessionRoot })
   })
   ipcMain.on('mcp:response', (event, response) => {
     const entry = pending.get(response?.id)

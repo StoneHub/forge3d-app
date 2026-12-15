@@ -264,6 +264,7 @@ export function startStdioServer({ input, output, callTool, serverVersion, onClo
     buffer = Buffer.alloc(0)
     input.removeListener('data', onData)
     input.removeListener('end', onEnd)
+    input.removeListener('close', onEnd)
     input.removeListener('error', onError)
     // Retain the output error listener: late EPIPE must never become unhandled.
     input.pause()
@@ -306,6 +307,7 @@ export function startStdioServer({ input, output, callTool, serverVersion, onClo
   const onError = (error) => close(error)
   input.on('data', onData)
   input.on('end', onEnd)
+  input.on('close', onEnd)
   input.on('error', onError)
   output.on('error', onError)
   output.on('drain', () => { if (!closed) input.resume() })

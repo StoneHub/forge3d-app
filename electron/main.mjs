@@ -28,12 +28,17 @@ const mcpSessionRoot = isMcpSession ? fsSync.mkdtempSync(path.join(os.tmpdir(), 
 if (isMcpSession) app.setPath('userData', path.join(mcpSessionRoot, 'profile'))
 if (isDev && !isMcpSession) await import('@dev-feedback/electron/register')
 let mcpNativeRender = null
+let mcpShuttingDown = false
+const shutdownMcpSession = () => {
+  mcpShuttingDown = true
+  app.quit()
+}
 const mcpBridge = isMcpSession ? installMcpBridge({
   ipcMain,
   getWindow: () => mainWin,
   sessionRoot: mcpSessionRoot,
   getNativeRender: () => mcpNativeRender,
-  shutdown: () => app.quit(),
+  shutdown: shutdownMcpSession,
 }) : null
 
 // ── OpenSCAD native binary ──────────────────────────────────────────────────
@@ -480,6 +485,9 @@ function createWindow() {
   })
 
   mainWin = win
+  win.on('closed', () => {
+    if (mainWin === win) mainWin = null
+  })
   mcpBridge?.watchWindow(win)
   if (isMcpSession) {
     win.setTitle('Forge3D · isolated MCP session')
@@ -1439,10 +1447,12 @@ ipcMain.handle('deps:watch', (_event, paths) => {
 
 // ── App lifecycle ─────────────────────────────────────────────────────────────
 app.whenReady().then(async () => {
+  if (mcpShuttingDown) return
   // No Dock icon and no activation on macOS: the session never takes focus.
   if (isHeadlessWindow && process.platform === 'darwin') app.setActivationPolicy('accessory')
   else setDevelopmentDockIcon({ app, appRoot: path.join(__dirname, '..') })
   await maybeGenerateStartPreviewsOnStartup()
+  if (mcpShuttingDown) return
   createWindow()
 })
 
@@ -1458,12 +1468,13 @@ app.on('will-quit', () => {
 
 app.on('before-quit', () => {
   activeSlice?.cancel?.()
-  if (isMcpSession && activeOpenScadRender) {
+  if (activeOpenScadRender) {
     activeOpenScadRender.cancelled = true
     activeOpenScadRender.child.kill()
   }
 })
 
 app.on('activate', () => {
+  if (isMcpSession || mcpShuttingDown) return
   if (BrowserWindow.getAllWindows().length === 0) createWindow()
 })
