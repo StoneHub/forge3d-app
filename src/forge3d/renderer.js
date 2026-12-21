@@ -65,16 +65,22 @@ function applyViewportAppearance(resources, theme, appearance) {
   }
 }
 
-function createPartMaterial({ appearance, selected = false, locked = false, missing = false, theme }) {
+function createPartMaterial({ appearance, selected = false, secondarySelected = false, locked = false, missing = false, theme }) {
   const color = new THREE.Color(getMaterialSwatch(appearance.material).color);
   if (missing) color.lerp(new THREE.Color(theme === 'dark' ? '#64748b' : '#94a3b8'), 0.55);
+  const emissive = selected
+    ? new THREE.Color(theme === 'dark' ? '#18455c' : '#2b6cb0')
+    : secondarySelected
+      ? new THREE.Color(theme === 'dark' ? '#5c2b16' : '#c24d1a')
+      : new THREE.Color(0x000000);
+  const emissiveIntensity = selected ? 0.45 : secondarySelected ? 0.32 : 0;
   return new THREE.MeshStandardMaterial({
     color,
     metalness: 0,
     roughness: 0.82,
     envMapIntensity: 0.12 + appearance.contrast * 0.08,
-    emissive: selected ? new THREE.Color(theme === 'dark' ? '#18455c' : '#2b6cb0') : new THREE.Color(0x000000),
-    emissiveIntensity: selected ? 0.45 : 0,
+    emissive,
+    emissiveIntensity,
     transparent: locked || missing,
     opacity: missing ? 0.42 : locked ? 0.75 : 1,
   });
@@ -152,19 +158,110 @@ function syncMeasurement(resources, measurement) {
   if (measurement?.enabled && measurement.points?.length) resources.measureRoot.add(createMeasurementOverlay(measurement));
 }
 
-function syncSelection(resources, assemblyScene, selectedPartId, theme) {
+function createSplitPlaneOverlay(splitPreview) {
+  if (!splitPreview?.planeCenter || !splitPreview?.u || !splitPreview?.v || !splitPreview?.normal) return null;
+  const group = new THREE.Group();
+  group.userData.forgeExcludeFromExport = true;
+
+  const u = new THREE.Vector3(...splitPreview.u);
+  const v = new THREE.Vector3(...splitPreview.v);
+  const normal = new THREE.Vector3(...splitPreview.normal);
+  const center = new THREE.Vector3(...splitPreview.planeCenter);
+  const width = Math.max(Number(splitPreview.planeWidth) || 20, 4);
+  const height = Math.max(Number(splitPreview.planeHeight) || 20, 4);
+  const intersects = splitPreview.status === 'intersects';
+  const color = intersects ? 0xf07a45 : 0xfbbf24;
+
+  const basis = new THREE.Matrix4().makeBasis(u, v, normal);
+  basis.setPosition(center);
+  group.applyMatrix4(basis);
+
+  const planeGeometry = new THREE.PlaneGeometry(width, height);
+  const planeMesh = new THREE.Mesh(
+    planeGeometry,
+    new THREE.MeshBasicMaterial({
+      color,
+      transparent: true,
+      opacity: intersects ? 0.22 : 0.12,
+      side: THREE.DoubleSide,
+      depthWrite: false,
+    }),
+  );
+  planeMesh.renderOrder = 6;
+  planeMesh.userData.forgeExcludeFromExport = true;
+  group.add(planeMesh);
+
+  const border = new THREE.LineSegments(
+    new THREE.EdgesGeometry(planeGeometry),
+    new THREE.LineBasicMaterial({ color, transparent: true, opacity: 0.92, depthWrite: false }),
+  );
+  border.renderOrder = 7;
+  border.userData.forgeExcludeFromExport = true;
+  group.add(border);
+
+  // Subtle crosshair lines across the plane for spatial depth clarity.
+  const gridPoints = [
+    new THREE.Vector3(-width / 2, 0, 0), new THREE.Vector3(width / 2, 0, 0),
+    new THREE.Vector3(0, -height / 2, 0), new THREE.Vector3(0, height / 2, 0),
+  ];
+  const gridLines = new THREE.LineSegments(
+    new THREE.BufferGeometry().setFromPoints(gridPoints),
+    new THREE.LineBasicMaterial({ color, transparent: true, opacity: 0.3, depthWrite: false }),
+  );
+  gridLines.renderOrder = 7;
+  gridLines.userData.forgeExcludeFromExport = true;
+  group.add(gridLines);
+
+  // Positive-side normal indicator arrow so "+" vs "−" keep options are unambiguous.
+  const arrowLen = Math.min(Math.max(Math.min(width, height) * 0.14, 3), 14);
+  const shaft = new THREE.Line(
+    new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(0, 0, 0), new THREE.Vector3(0, 0, arrowLen)]),
+    new THREE.LineBasicMaterial({ color, transparent: true, opacity: 0.95, depthWrite: false }),
+  );
+  shaft.renderOrder = 8;
+  shaft.userData.forgeExcludeFromExport = true;
+  group.add(shaft);
+
+  const cone = new THREE.Mesh(
+    new THREE.ConeGeometry(Math.max(arrowLen * 0.16, 0.7), Math.max(arrowLen * 0.32, 1.6), 12),
+    new THREE.MeshBasicMaterial({ color, transparent: true, opacity: 0.95, depthWrite: false }),
+  );
+  cone.rotation.x = Math.PI / 2;
+  cone.position.z = arrowLen;
+  cone.renderOrder = 8;
+  cone.userData.forgeExcludeFromExport = true;
+  group.add(cone);
+
+  return group;
+}
+
+function syncSelection(resources, assemblyScene, selectedPartId, selectedPartIds, theme) {
   resources.selectionRoot.clear();
   resources.gizmoRoot.clear();
+  const orderedIds = Array.isArray(selectedPartIds) && selectedPartIds.length > 0
+    ? selectedPartIds
+    : (selectedPartId ? [selectedPartId] : []);
+  const primaryColor = theme === 'dark' ? 0x4fc3f7 : 0x1565c0;
+  const secondaryColor = theme === 'dark' ? 0xf07a45 : 0xd2551f;
+
+  orderedIds.forEach((partId) => {
+    const part = assemblyScene?.parts?.find((candidate) => candidate.id === partId);
+    const mesh = resources.assemblyMeshes.get(partId);
+    if (!part || !mesh) return;
+    mesh.updateMatrixWorld(true);
+    const box = getAssemblyPartWorldBox(part);
+    if (!box || box.isEmpty()) return;
+    const helper = new THREE.Box3Helper(box, partId === selectedPartId ? primaryColor : secondaryColor);
+    helper.userData.forgeExcludeFromExport = true;
+    resources.selectionRoot.add(helper);
+  });
+
+  if (orderedIds.length !== 1) return;
   const selectedPart = assemblyScene?.parts?.find((part) => part.id === selectedPartId);
   const selectedMesh = resources.assemblyMeshes.get(selectedPartId);
-  if (!selectedPart || !selectedMesh) return;
-  selectedMesh.updateMatrixWorld(true);
+  if (!selectedPart || !selectedMesh || selectedPart.locked) return;
   const box = getAssemblyPartWorldBox(selectedPart);
   if (!box || box.isEmpty()) return;
-  const helper = new THREE.Box3Helper(box, theme === 'dark' ? 0x4fc3f7 : 0x1565c0);
-  helper.userData.forgeExcludeFromExport = true;
-  resources.selectionRoot.add(helper);
-  if (selectedPart.locked) return;
   const center = box.getCenter(new THREE.Vector3());
   const size = box.getSize(new THREE.Vector3());
   const handleColor = getAssemblyHandleColor(theme);
@@ -208,9 +305,13 @@ export function useThreeRenderer({
   stlGeometry = null,
   assemblyScene = null,
   selectedPartId = null,
+  selectedPartIds = null,
   measurement = null,
+  activeModifyTool = null,
+  surfacePickActive = false,
   holeTool = false,
   holePreview = null,
+  splitPreview = null,
   designPrintBed = null,
   slicePreview = null,
   viewInsetRight = 0,
@@ -227,7 +328,7 @@ export function useThreeRenderer({
   const latestRef = useRef({});
   const signalsRef = useRef({ reset: resetViewSignal, fit: fitViewSignal });
 
-  latestRef.current = { viewInsetRight, holeTool, onSurfacePick, mode, assemblyScene, selectedPartId, measurement, onAssemblyMeasurementPick, onSelectAssemblyPart, onUpdateAssemblyPartTransform };
+  latestRef.current = { viewInsetRight, holeTool, surfacePickActive: Boolean(surfacePickActive || holeTool), activeModifyTool, onSurfacePick, mode, assemblyScene, selectedPartId, selectedPartIds, measurement, onAssemblyMeasurementPick, onSelectAssemblyPart, onUpdateAssemblyPartTransform };
 
   useEffect(() => {
     const canvas = canvasRef.current;
@@ -312,11 +413,11 @@ export function useThreeRenderer({
     };
     const onMouseDown = (event) => {
       const current = latestRef.current;
-      if (event.button === 0 && (current.measurement?.enabled || current.holeTool)) {
+      if (event.button === 0 && (current.measurement?.enabled || current.surfacePickActive)) {
         interactionRef.current = { type: 'pick', x: event.clientX, y: event.clientY, moved: false };
       } else if (current.mode === 'assembly' && event.button === 0) {
         const selected = current.assemblyScene?.parts?.find((part) => part.id === current.selectedPartId);
-        const gizmoHit = getIntersections(resources.gizmoRoot.children, event)[0];
+        const gizmoHit = resources.gizmoRoot.visible ? getIntersections(resources.gizmoRoot.children, event)[0] : null;
         if (gizmoHit && selected && !selected.locked) {
           const box = getAssemblyPartWorldBox(selected);
           const center = box?.getCenter(new THREE.Vector3()) || new THREE.Vector3(...selected.transform.position);
@@ -331,7 +432,12 @@ export function useThreeRenderer({
         }
         const partHit = getIntersections(Array.from(resources.assemblyMeshes.values()), event)[0];
         if (partHit?.object?.userData?.partId) {
-          current.onSelectAssemblyPart?.(partHit.object.userData.partId);
+          const isMultiModify = current.activeModifyTool === 'merge'
+            || current.activeModifyTool === 'subtract'
+            || current.activeModifyTool === 'intersect';
+          current.onSelectAssemblyPart?.(partHit.object.userData.partId, {
+            toggle: Boolean(event.shiftKey || event.metaKey || event.ctrlKey || isMultiModify),
+          });
           return;
         }
       }
@@ -364,7 +470,7 @@ export function useThreeRenderer({
           interaction.next = { ...interaction.start, rotation: [interaction.start.rotation[0], snapValue(interaction.start.rotation[1] + delta, step), interaction.start.rotation[2]] };
         }
         applyAssemblyTransform(mesh, interaction.next);
-        syncSelection(resources, { parts: current.assemblyScene.parts.map((candidate) => candidate.id === part.id ? { ...candidate, transform: interaction.next } : candidate) }, part.id, theme);
+        syncSelection(resources, { parts: current.assemblyScene.parts.map((candidate) => candidate.id === part.id ? { ...candidate, transform: interaction.next } : candidate) }, part.id, [part.id], theme);
         resources.requestRender();
         return;
       }
@@ -397,7 +503,7 @@ export function useThreeRenderer({
         const hit = getIntersections(resources.displayMeshes, event)[0];
         if (hit) {
           const payload = { position: hit.point.toArray(), partId: hit.object.userData.partId || null };
-          if (current.holeTool && hit.face) {
+          if (current.surfacePickActive && hit.face) {
             payload.normal = hit.face.normal.clone().applyMatrix3(new THREE.Matrix3().getNormalMatrix(hit.object.matrixWorld)).normalize().toArray();
             current.onSurfacePick?.(payload);
           } else if (current.measurement?.enabled) current.onAssemblyMeasurementPick?.(payload);
@@ -532,13 +638,17 @@ export function useThreeRenderer({
       resources.displayMeshes = [];
       resources.assemblyRoot.clear();
       resources.assemblyMeshes = new Map();
+      const selectedSet = new Set(Array.isArray(selectedPartIds) && selectedPartIds.length > 0 ? selectedPartIds : (selectedPartId ? [selectedPartId] : []));
       (assemblyScene?.parts || []).forEach((part) => {
         if (part.visible === false) return;
+        const isPrimary = part.id === selectedPartId;
+        const isSecondary = !isPrimary && selectedSet.has(part.id);
         const mesh = new THREE.Mesh(
           part.geometry,
           createPartMaterial({
             appearance,
-            selected: part.id === selectedPartId,
+            selected: isPrimary,
+            secondarySelected: isSecondary,
             locked: part.locked,
             missing: part.status === 'missing',
             theme,
@@ -552,7 +662,7 @@ export function useThreeRenderer({
         resources.displayMeshes.push(mesh);
         resources.assemblyMeshes.set(part.id, mesh);
         if (viewSettings.wireframe) {
-          const edges = new THREE.LineSegments(new THREE.EdgesGeometry(part.geometry), new THREE.LineBasicMaterial({ color: new THREE.Color(part.id === selectedPartId ? '#4fc3f7' : '#6d88a5'), transparent: true, opacity: appearance.edgeStrength }));
+          const edges = new THREE.LineSegments(new THREE.EdgesGeometry(part.geometry), new THREE.LineBasicMaterial({ color: new THREE.Color(isPrimary ? '#4fc3f7' : isSecondary ? '#f07a45' : '#6d88a5'), transparent: true, opacity: appearance.edgeStrength }));
           edges.position.copy(mesh.position);
           edges.rotation.copy(mesh.rotation);
           edges.scale.copy(mesh.scale);
@@ -561,15 +671,19 @@ export function useThreeRenderer({
         }
       });
 
-      syncSelection(resources, assemblyScene, selectedPartId, theme);
+      syncSelection(resources, assemblyScene, selectedPartId, selectedPartIds, theme);
     }
-    resources.gizmoRoot.visible = !measurement?.enabled && !holeTool;
+    resources.gizmoRoot.visible = !measurement?.enabled && !holeTool && !activeModifyTool;
     syncMeasurement(resources, measurement);
     if (holePreview) {
       const cutter = new THREE.Mesh(holePreview.geometry, new THREE.MeshBasicMaterial({ color: 0xff6b78, transparent: true, opacity: 0.45, depthWrite: false }));
       cutter.userData.forgeExcludeFromExport = true;
       cutter.userData.sharedGeometry = true;
       resources.measureRoot.add(cutter);
+    }
+    if (splitPreview) {
+      const planeOverlay = createSplitPlaneOverlay(splitPreview);
+      if (planeOverlay) resources.measureRoot.add(planeOverlay);
     }
     const box = buildBox(resources.displayMeshes);
     if (viewSettings.dimensions && box) {
@@ -591,7 +705,7 @@ export function useThreeRenderer({
       if (!fitBox.isEmpty()) frameBoundingBox(resources.camera, cameraStateRef.current, fitBox);
     }
     resources.requestRender();
-  }, [mode, viewSettings, stlGeometry, assemblyScene, selectedPartId, measurement, holeTool, holePreview, resetViewSignal, fitViewSignal, theme, designPrintBed]);
+  }, [mode, viewSettings, stlGeometry, assemblyScene, selectedPartId, selectedPartIds, measurement, activeModifyTool, holeTool, holePreview, splitPreview, resetViewSignal, fitViewSignal, theme, designPrintBed]);
 
   useEffect(() => { resourcesRef.current?.applyViewInset?.(); }, [scene, viewInsetRight]);
 

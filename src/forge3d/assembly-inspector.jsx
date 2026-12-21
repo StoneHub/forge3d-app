@@ -177,9 +177,12 @@ export default function AssemblyInspector({
   onUpdatePartParams,
   onUpdatePartProfile,
   onPositionChange,
+  onRemoveFromSelection,
+  onSetPrimaryPart,
   parsedParams,
   part,
   rebuildingPart = false,
+  selectedParts = [],
   snap,
 }) {
   const [newParamName, setNewParamName] = useState('');
@@ -232,6 +235,66 @@ export default function AssemblyInspector({
 
   return (
     <div style={{ height: '100%', background: colors.bgDarker, overflow: 'auto', padding: '14px', display: 'flex', flexDirection: 'column', gap: '14px' }}>
+      {selectedParts.length > 1 && (
+        <div style={{ border: `1px solid ${colors.border}`, borderRadius: '12px', padding: '12px', background: colors.bgPanel, display: 'flex', flexDirection: 'column', gap: '8px' }}>
+          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '8px' }}>
+            <span style={{ fontSize: '13px', fontWeight: 800, color: colors.textSoft }}>{selectedParts.length} parts selected</span>
+            <span style={{ fontSize: '11px', color: colors.textMuted, fontWeight: 700 }}>Primary: {part.name}</span>
+          </div>
+          <div style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
+            {selectedParts.map((candidate, index) => {
+              const isPrimary = index === 0 || candidate.id === part.id;
+              return (
+                <div
+                  key={candidate.id}
+                  style={{
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'space-between',
+                    gap: '8px',
+                    padding: '6px 8px',
+                    borderRadius: '8px',
+                    background: colors.bgDarker,
+                    border: `1px solid ${isPrimary ? `${colors.accent}66` : colors.border}`,
+                  }}
+                >
+                  <span style={{ fontSize: '11px', fontWeight: 700, color: colors.textSoft, minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                    {candidate.name}
+                  </span>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: '6px', flexShrink: 0 }}>
+                    {isPrimary ? (
+                      <span style={{ fontSize: '10px', fontWeight: 800, color: colors.accentFg || '#120e0c', background: colors.accent, borderRadius: '999px', padding: '2px 7px' }}>
+                        Primary
+                      </span>
+                    ) : (
+                      onSetPrimaryPart && (
+                        <button
+                          type="button"
+                          onClick={() => onSetPrimaryPart(candidate.id)}
+                          style={{ border: 'none', background: 'transparent', color: colors.accent, fontSize: '11px', fontWeight: 700, cursor: 'pointer', padding: '2px 4px' }}
+                        >
+                          Make primary
+                        </button>
+                      )
+                    )}
+                    {onRemoveFromSelection && (
+                      <button
+                        type="button"
+                        title={`Deselect ${candidate.name}`}
+                        onClick={() => onRemoveFromSelection(candidate.id)}
+                        style={{ border: `1px solid ${colors.border}`, background: colors.bgPanel, color: colors.textMuted, borderRadius: '6px', fontSize: '11px', cursor: 'pointer', padding: '1px 6px' }}
+                      >
+                        ×
+                      </button>
+                    )}
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        </div>
+      )}
+
       <div style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
         <div title={sourceLabel} style={{ fontSize: '18px', color: colors.textSoft, fontWeight: 800, lineHeight: 1.3, overflowWrap: 'anywhere' }}>{part.name}</div>
         <div style={{ fontSize: '11px', color: colors.textMuted, display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
@@ -530,44 +593,50 @@ export default function AssemblyInspector({
 
       <div style={{ border: `1px solid ${colors.border}`, borderRadius: '12px', padding: '12px', display: 'flex', flexDirection: 'column', gap: '8px' }}>
         <span style={{ fontSize: '12px', fontWeight: 800, color: colors.textSoft }}>Mesh Booleans</span>
-        <label style={{ display: 'flex', flexDirection: 'column', gap: '4px' }}>
-          <span style={{ fontSize: '10px', color: colors.textMuted, fontWeight: 800, textTransform: 'uppercase', letterSpacing: '0.4px' }}>
-            Operand
-          </span>
-          <select
-            disabled={booleanBusy || booleanOperandOptions.length === 0}
-            onChange={(event) => onBooleanOperandChange(event.target.value || null)}
-            value={booleanOperandId || ''}
-            style={{
-              width: '100%',
-              borderRadius: '8px',
-              border: `1px solid ${colors.border}`,
-              background: colors.bgDarker,
-              color: colors.textSoft,
-              padding: '8px 10px',
-              fontSize: '12px',
-              fontWeight: 700,
-              outline: 'none',
-              boxSizing: 'border-box',
-            }}
-          >
-            {booleanOperandOptions.length === 0 ? (
-              <option value="">No other parts available</option>
-            ) : (
-              booleanOperandOptions.map((candidate) => (
-                <option key={candidate.id} value={candidate.id}>{candidate.name}</option>
-              ))
-            )}
-          </select>
-        </label>
+        {selectedParts.length < 2 && (
+          <label style={{ display: 'flex', flexDirection: 'column', gap: '4px' }}>
+            <span style={{ fontSize: '10px', color: colors.textMuted, fontWeight: 800, textTransform: 'uppercase', letterSpacing: '0.4px' }}>
+              Operand
+            </span>
+            <select
+              disabled={booleanBusy || booleanOperandOptions.length === 0}
+              onChange={(event) => onBooleanOperandChange(event.target.value || null)}
+              value={booleanOperandId || ''}
+              style={{
+                width: '100%',
+                borderRadius: '8px',
+                border: `1px solid ${colors.border}`,
+                background: colors.bgDarker,
+                color: colors.textSoft,
+                padding: '8px 10px',
+                fontSize: '12px',
+                fontWeight: 700,
+                outline: 'none',
+                boxSizing: 'border-box',
+              }}
+            >
+              {booleanOperandOptions.length === 0 ? (
+                <option value="">No other parts available</option>
+              ) : (
+                booleanOperandOptions.map((candidate) => (
+                  <option key={candidate.id} value={candidate.id}>{candidate.name}</option>
+                ))
+              )}
+            </select>
+          </label>
+        )}
         <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, minmax(0, 1fr))', gap: '8px' }}>
-          {['union', 'subtract', 'intersect'].map((operation) => (
+          {[
+            { id: 'union', label: 'Union' },
+            { id: 'subtract', label: 'Subtract' },
+            { id: 'intersect', label: 'Intersect' },
+          ].map(({ id, label }) => (
             <PanelButton
-              key={operation}
+              key={id}
               colors={colors}
-              disabled={booleanBusy || !booleanOperandId}
-              label={booleanBusy ? booleanBusyLabel : operation[0].toUpperCase() + operation.slice(1)}
-              onClick={() => onBooleanRun(operation)}
+              disabled={booleanBusy || (selectedParts.length < 2 && !booleanOperandId)}
+              label={booleanBusy ? booleanBusyLabel : label}
+              onClick={() => onBooleanRun(id)}
             />
           ))}
         </div>

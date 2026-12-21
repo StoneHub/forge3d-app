@@ -11,7 +11,7 @@ export const CACHE_DIR_NAME = '.forge3d-cache'
 export const HASH_PATTERN = /^[0-9a-f]{64}$/
 const SHA256_VALUE_PATTERN = /^sha256:[0-9a-f]{64}$/
 const PARAM_NAME_PATTERN = /^[A-Za-z_$][A-Za-z0-9_$]*$/
-const ALLOWED_SOURCE_KINDS = new Set(['scad', 'stl', 'inline-scad', 'derived', 'hole'])
+const ALLOWED_SOURCE_KINDS = new Set(['scad', 'stl', 'inline-scad', 'derived', 'hole', 'split'])
 const ALLOWED_PROFILES = new Set(['quick', 'final'])
 const ALLOWED_DERIVED_OPS = new Set(['union', 'subtract', 'intersect'])
 const QUICK_PROFILE_OVERRIDES = ['$fn=28', '$fa=14', '$fs=1.5']
@@ -204,6 +204,7 @@ function orderSource(source = {}) {
   if ('depth' in source && source.depth !== undefined) ordered.depth = source.depth
   if ('through' in source && source.through !== undefined) ordered.through = source.through
   if ('hole' in source && source.hole !== undefined) ordered.hole = source.hole
+  if ('split' in source && source.split !== undefined) ordered.split = source.split
   if ('scad' in source && source.scad !== undefined) ordered.scad = source.scad
   if (source.frozen === true) ordered.frozen = true
   // Preserve any extra keys an agent or future tool attached.

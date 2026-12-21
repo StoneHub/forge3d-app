@@ -7,6 +7,21 @@ import {
 } from './forge3d/assembly-refresh.js';
 import { cloneMeasurementState, clearMeasurementDraft, appendMeasurementPick } from './forge3d/measurement.js';
 import { createHoleTool } from './forge3d/surface-hole.js';
+import {
+  getOrderedSelectedParts,
+  normalizeAssemblySelection,
+  removePartFromSelection,
+  selectPartRange,
+  selectSinglePart,
+  setPrimarySelectedPart,
+  swapPrimaryWithSecondary,
+  togglePartInSelection,
+} from './forge3d/assembly-selection.js';
+import {
+  applyAssemblySplitResult,
+  buildSplitHalfName,
+  createSplitTool,
+} from './forge3d/assembly-split.js';
 import { COLLAPSED_BOTTOM_PANEL_HEIGHT, DEFAULT_BOTTOM_PANEL_HEIGHT, clampBottomPanelHeight } from './forge3d/bottom-panel-layout.js';
 import { normalizeTransform as cloneTransformState } from './forge3d/assembly-transform.js';
 import { useState, useEffect, useRef, useCallback, useMemo } from "react";
@@ -351,6 +366,7 @@ function formatDiagnosticForPrompt(entry) {
 const DEFAULT_ASSEMBLY_SCENE = {
   parts: [],
   selectedPartId: null,
+  selectedPartIds: [],
   snap: {
     enabled: true,
     translateStepMm: 1,
@@ -469,16 +485,45 @@ export default function Forge3D() {
   const [holePick, setHolePick] = useState(null);
   const [holeDiameter, setHoleDiameter] = useState(5);
   const [holeError, setHoleError] = useState('');
+  const [activeModifyTool, setActiveModifyTool] = useState(null);
+  const [modifyError, setModifyError] = useState('');
+  const [splitState, setSplitState] = useState({ mode: 'x', offset: 0, keep: 'both', facePick: null });
+  const pendingModifyToolRef = useRef(null);
+  const effectiveModifyTool = holeTool ? 'hole' : activeModifyTool;
+  const normalizedSelection = useMemo(() => normalizeAssemblySelection(assemblyScene), [assemblyScene]);
+  const selectedPartIds = normalizedSelection.selectedPartIds;
+  const selectedAssemblyParts = useMemo(() => getOrderedSelectedParts(assemblyScene), [assemblyScene]);
   const holeTarget = assemblyScene.parts.find((part) => part.id === holePick?.partId);
   const holePreview = useMemo(() => {
     if (!holeTarget || !holePick || !holeTool) return null;
     try { return createHoleTool(holeTarget, holePick, holeDiameter); } catch { return null; }
   }, [holeTarget, holePick, holeDiameter, holeTool]);
   useEffect(() => () => holePreview?.geometry.dispose(), [holePreview]);
+  const splitTarget = activeModifyTool === 'split' ? (selectedAssemblyParts[0] || null) : null;
+  const splitPreview = useMemo(() => {
+    if (!splitTarget || activeModifyTool !== 'split') return null;
+    try { return createSplitTool(splitTarget, splitState, { includeGeometry: true }); } catch { return null; }
+  }, [splitTarget, splitState, activeModifyTool]);
+  useEffect(() => () => splitPreview?.geometry?.dispose(), [splitPreview]);
   useEffect(() => {
     setAssemblyMeasurement((current) => clearMeasurementDraft(current));
     setHolePick(null);
+    setModifyError('');
+    const pendingTool = pendingModifyToolRef.current;
+    if (mode === 'assembly' && pendingTool && assemblyScene.parts.length > 0) {
+      pendingModifyToolRef.current = null;
+      if (pendingTool === 'hole') {
+        setActiveModifyTool(null);
+        setHoleTool(true);
+      } else {
+        setHoleTool(false);
+        if (pendingTool === 'split') setSplitState({ mode: 'x', offset: 0, keep: 'both', facePick: null });
+        setActiveModifyTool(pendingTool);
+      }
+      return;
+    }
     setHoleTool(false);
+    setActiveModifyTool(null);
   }, [mode, stlGeometry, assemblyScene.parts]);
   const [assemblyBooleanState, setAssemblyBooleanState] = useState({ running: false, operation: null });
   const [building, setBuilding] = useState(false);
@@ -534,10 +579,7 @@ export default function Forge3D() {
   const projectWorkingDirectory = useMemo(() => workspaceFolder || getParentDirectory(currentFilePath), [workspaceFolder, currentFilePath]);
   const documentSymbols = useMemo(() => extractOpenScadSymbols(code), [code]);
   const previewCode = code;
-  const selectedAssemblyPart = useMemo(
-    () => assemblyScene.parts.find((part) => part.id === assemblyScene.selectedPartId) || null,
-    [assemblyScene.parts, assemblyScene.selectedPartId],
-  );
+  const selectedAssemblyPart = selectedAssemblyParts[0] || null;
   const selectedAssemblyMetrics = useMemo(
     () => (selectedAssemblyPart ? getAssemblyPartMetrics(selectedAssemblyPart) : null),
     [selectedAssemblyPart],
@@ -770,6 +812,8 @@ export default function Forge3D() {
   const handleMeasurementPrimaryAction = useCallback(() => {
     setHoleTool(false);
     setHolePick(null);
+    setActiveModifyTool(null);
+    setModifyError('');
     let activating = false;
     setAssemblyMeasurement((current) => {
       const shouldActivate = !(current.enabled || current.points.length > 0);
@@ -798,6 +842,7 @@ export default function Forge3D() {
       ...current,
       parts: [...current.parts, nextPart],
       selectedPartId: nextPart.id,
+      selectedPartIds: [nextPart.id],
     }));
     setAssemblyMeasurement((current) => clearMeasurementDraft(current));
     if (switchMode) {
@@ -864,11 +909,24 @@ export default function Forge3D() {
     });
   }, [assemblyScene.parts, assemblyScene.snap, updateAssemblyPart]);
 
-  const selectAssemblyPart = useCallback((partId) => {
-    updateAssemblyScene((current) => ({
-      ...current,
-      selectedPartId: partId,
-    }), { recordHistory: false });
+  const selectAssemblyPart = useCallback((partId, options = {}) => {
+    updateAssemblyScene((current) => {
+      if (options?.range) return selectPartRange(current, partId);
+      if (options?.toggle) return togglePartInSelection(current, partId);
+      return selectSinglePart(current, partId);
+    }, { recordHistory: false });
+  }, [updateAssemblyScene]);
+
+  const setPrimaryAssemblyPart = useCallback((partId) => {
+    updateAssemblyScene((current) => setPrimarySelectedPart(current, partId), { recordHistory: false });
+  }, [updateAssemblyScene]);
+
+  const removeAssemblyPartFromSelection = useCallback((partId) => {
+    updateAssemblyScene((current) => removePartFromSelection(current, partId), { recordHistory: false });
+  }, [updateAssemblyScene]);
+
+  const swapPrimaryAssemblyPart = useCallback(() => {
+    updateAssemblyScene((current) => swapPrimaryWithSecondary(current), { recordHistory: false });
   }, [updateAssemblyScene]);
 
   const refreshSelectedCurrentRenderPart = useCallback(() => {
@@ -898,6 +956,7 @@ export default function Forge3D() {
       ...current,
       parts: [...current.parts, nextPart],
       selectedPartId: nextPart.id,
+      selectedPartIds: [nextPart.id],
     }));
     queueAssemblyFitView();
     setStatusMessage(`Duplicated ${sourcePart.name}`);
@@ -912,10 +971,14 @@ export default function Forge3D() {
     }
     updateAssemblyScene((current) => {
       const nextParts = current.parts.filter((part) => part.id !== partId);
+      const nextSelection = normalizeAssemblySelection({ ...current, parts: nextParts });
       return {
         ...current,
         parts: nextParts,
-        selectedPartId: current.selectedPartId === partId ? nextParts[0]?.id || null : current.selectedPartId,
+        selectedPartId: nextSelection.selectedPartId || nextParts[0]?.id || null,
+        selectedPartIds: nextSelection.selectedPartIds.length > 0
+          ? nextSelection.selectedPartIds
+          : (nextParts[0]?.id ? [nextParts[0].id] : []),
       };
     });
     setAssemblyMeasurement((current) => clearMeasurementDraft(current));
@@ -1650,6 +1713,163 @@ export default function Forge3D() {
     cancelActiveBoolean();
   }, [cancelActiveBoolean]);
 
+  const handleSplitSurfacePick = useCallback((pick) => {
+    const target = assemblyScene.parts.find((part) => part.id === pick.partId);
+    if (!target || target.locked) {
+      setModifyError('Unlock the part before splitting it.');
+      return;
+    }
+    updateAssemblyScene((current) => selectSinglePart(current, target.id), { recordHistory: false });
+    setSplitState((current) => ({ ...current, mode: 'face', offset: 0, facePick: pick }));
+    setModifyError('');
+  }, [assemblyScene.parts, updateAssemblyScene]);
+
+  const handleCancelModifyTool = useCallback(() => {
+    if (booleanBusy) cancelActiveBoolean();
+    setHoleTool(false);
+    setHolePick(null);
+    setHoleError('');
+    setActiveModifyTool(null);
+    setModifyError('');
+  }, [booleanBusy, cancelActiveBoolean]);
+
+  const handleApplyMultiBoolean = useCallback(async (operation) => {
+    const operands = selectedAssemblyParts;
+    if (operands.length < 2) {
+      setModifyError(`Select at least 2 parts to ${operation === 'union' ? 'merge' : operation}.`);
+      return;
+    }
+    if (booleanBusy) {
+      setStatusMessage('A modify operation is already running');
+      return;
+    }
+
+    const label = operation === 'union' ? 'Merge' : operation[0].toUpperCase() + operation.slice(1);
+    try {
+      setModifyError('');
+      setStatusMessage(`Running ${label.toLowerCase()} on ${operands.length} parts...`);
+      const { derivedPart, warnings } = await runAssemblyBooleanOperation(operation, operands);
+      const currentParts = latestAssemblySceneRef.current.parts;
+      if (operands.some((operand) => currentParts.find((part) => part.id === operand.id) !== operand)) {
+        throw new Error('A selected part changed during the operation. Run it again.');
+      }
+
+      updateAssemblyScene((current) => {
+        if (operands.some((operand) => current.parts.find((part) => part.id === operand.id) !== operand)) {
+          return current;
+        }
+        return applyAssemblyBooleanResult(current, {
+          derivedPart,
+          operandIds: operands.map((operand) => operand.id),
+        });
+      });
+      if (warnings.length > 0) {
+        setResult((current) => ({ ...current, warnings: [...(current.warnings || []), ...warnings] }));
+      }
+      setActiveModifyTool(null);
+      setStatusMessage(`${label} created ${derivedPart.name}`);
+      queueAssemblyFitView();
+    } catch (error) {
+      const message = error.message || `${label} failed.`;
+      setModifyError(message);
+      setResult((current) => ({
+        ...current,
+        errors: [message],
+        warnings: error.warnings?.length ? error.warnings : (current.warnings || []),
+      }));
+      setActiveTab('errors');
+      setStatusMessage(`${label} failed: ${message}`);
+    }
+  }, [booleanBusy, queueAssemblyFitView, runAssemblyBooleanOperation, selectedAssemblyParts, updateAssemblyScene]);
+
+  const handleApplySplit = useCallback(async () => {
+    if (!splitTarget || splitTarget.locked || booleanBusy) {
+      if (splitTarget?.locked) setModifyError(`Unlock ${splitTarget.name} before splitting it.`);
+      return;
+    }
+    if (!splitPreview || !splitPreview.canApply || !splitPreview.geometry) {
+      const message = splitPreview?.statusMessage || 'Adjust the cutting plane so it intersects the part.';
+      setModifyError(message);
+      setStatusMessage(message);
+      return;
+    }
+
+    const target = splitTarget;
+    const keep = splitState.keep || 'both';
+    const splitMeta = {
+      mode: splitPreview.mode,
+      normal: splitPreview.normal,
+      origin: splitPreview.origin,
+      offset: splitPreview.offset,
+      keep,
+    };
+    const cutter = createAssemblyPart({
+      name: `${target.name} · Split Plane`,
+      source: { kind: 'split', filePath: null },
+      geometry: splitPreview.geometry,
+      visible: false,
+      metadata: { split: splitMeta, scad: splitPreview.scad },
+    });
+
+    try {
+      setModifyError('');
+      setStatusMessage(`Splitting ${target.name}...`);
+      const derivedParts = [];
+      const allWarnings = [];
+
+      if (keep === 'both' || keep === 'positive') {
+        const pos = await runAssemblyBooleanOperation('intersect', [target, cutter], {
+          name: buildSplitHalfName(target.name, 'positive'),
+          extraMetadata: { split: { ...splitMeta, side: 'positive' }, scad: splitPreview.scad },
+        });
+        derivedParts.push(pos.derivedPart);
+        allWarnings.push(...pos.warnings);
+      }
+
+      if (keep === 'both' || keep === 'negative') {
+        const neg = await runAssemblyBooleanOperation('subtract', [target, cutter], {
+          name: buildSplitHalfName(target.name, 'negative'),
+          extraMetadata: { split: { ...splitMeta, side: 'negative' }, scad: splitPreview.scad },
+        });
+        derivedParts.push(neg.derivedPart);
+        allWarnings.push(...neg.warnings);
+      }
+
+      if (latestAssemblySceneRef.current.parts.find((part) => part.id === target.id) !== target) {
+        throw new Error('The target part changed during split. Apply again.');
+      }
+
+      updateAssemblyScene((current) => {
+        if (current.parts.find((part) => part.id === target.id) !== target) return current;
+        return applyAssemblySplitResult(current, {
+          targetId: target.id,
+          cutterPart: cutter,
+          derivedParts,
+        });
+      });
+
+      if (allWarnings.length > 0) {
+        setResult((current) => ({ ...current, warnings: [...(current.warnings || []), ...allWarnings] }));
+      }
+      setActiveModifyTool(null);
+      setStatusMessage(
+        derivedParts.length === 2
+          ? `Split ${target.name} into 2 halves. Original part and cutter retained.`
+          : `Split ${target.name} (${keep === 'positive' ? '+' : '−'} side kept). Original part and cutter retained.`,
+      );
+    } catch (error) {
+      const message = error.message || 'Split failed.';
+      setModifyError(message);
+      setResult((current) => ({
+        ...current,
+        errors: [message],
+        warnings: error.warnings?.length ? error.warnings : (current.warnings || []),
+      }));
+      setActiveTab('errors');
+      setStatusMessage(`Split failed: ${message}`);
+    }
+  }, [booleanBusy, runAssemblyBooleanOperation, splitPreview, splitState.keep, splitTarget, updateAssemblyScene]);
+
   const loadFileSnapshot = useCallback(async (filePath, { quiet = false, reason = 'reload' } = {}) => {
     if (!filePath || !forgeAPI.readFileSnapshot) return null;
 
@@ -2308,6 +2528,11 @@ export default function Forge3D() {
       if (event.defaultPrevented) return;
       const mod = event.metaKey || event.ctrlKey;
       if (mode === 'assembly') {
+        if (event.key === 'Escape' && (holeTool || activeModifyTool) && !booleanBusy) {
+          event.preventDefault();
+          handleCancelModifyTool();
+          return;
+        }
         if (event.key === 'Delete' && selectedAssemblyPart) {
           event.preventDefault();
           deleteAssemblyPart(selectedAssemblyPart.id);
@@ -2369,7 +2594,7 @@ export default function Forge3D() {
 
     window.addEventListener('keydown', onKeyDown);
     return () => { window.removeEventListener('keydown', onKeyDown); removeMenu?.(); };
-  }, [deleteAssemblyPart, duplicateSelectedAssemblyPart, mode, openFile, openFilePath, redoAssemblyScene, redoCode, resetWorkspace, runCode, saveFile, selectedAssemblyPart, undoAssemblyScene, undoCode]);
+  }, [activeModifyTool, booleanBusy, deleteAssemblyPart, duplicateSelectedAssemblyPart, handleCancelModifyTool, holeTool, mode, openFile, openFilePath, redoAssemblyScene, redoCode, resetWorkspace, runCode, saveFile, selectedAssemblyPart, undoAssemblyScene, undoCode]);
 
   useEffect(() => {
     if (!hasComparisonDiff && showDiffEditor) {
@@ -2475,14 +2700,18 @@ export default function Forge3D() {
     theme,
     stlGeometry,
     assemblyScene,
-    selectedPartId: assemblyScene.selectedPartId,
+    selectedPartId: normalizedSelection.selectedPartId,
+    selectedPartIds,
     measurement: assemblyMeasurement,
+    activeModifyTool: effectiveModifyTool,
+    surfacePickActive: holeTool || (activeModifyTool === 'split' && splitState.mode === 'face'),
     holeTool,
     holePreview,
+    splitPreview,
     designPrintBed: slicer.bed,
     viewInsetRight: sliceViewOpen ? SLICE_PANEL_WIDTH + 28 : 0,
     slicePreview: slicer.preview,
-    onSurfacePick: handleSurfacePick,
+    onSurfacePick: activeModifyTool === 'split' ? handleSplitSurfacePick : handleSurfacePick,
     onAssemblyMeasurementPick: handleAssemblyMeasurementPick,
     onSelectAssemblyPart: selectAssemblyPart,
     onUpdateAssemblyPartTransform: updateAssemblyPartTransform,
@@ -2641,6 +2870,58 @@ export default function Forge3D() {
     setSidebarTab((current) => (current === 'assembly' ? 'workspace' : current));
     setStatusMessage('Returned to Design Mode');
   }, []);
+
+  const handleOpenModifyTool = useCallback(async (tool) => {
+    setAssemblyMeasurement((current) => clearMeasurementDraft(current));
+    setModifyError('');
+    setHoleError('');
+
+    if (mode !== 'assembly') {
+      if ((tool === 'merge' || tool === 'subtract' || tool === 'intersect') && assemblyScene.parts.length < 2) {
+        setStatusMessage('Add at least 2 parts in Assembly first');
+        return;
+      }
+      pendingModifyToolRef.current = tool;
+      await enterAssemblyMode();
+      return;
+    }
+
+    if (effectiveModifyTool === tool) {
+      handleCancelModifyTool();
+      return;
+    }
+
+    if (tool === 'hole') {
+      setActiveModifyTool(null);
+      setHolePick(null);
+      setHoleTool(true);
+      return;
+    }
+
+    if (tool === 'split') {
+      if (!selectedAssemblyPart) {
+        setStatusMessage('Select a part to split');
+        return;
+      }
+      if (selectedAssemblyPart.locked) {
+        setStatusMessage(`Unlock ${selectedAssemblyPart.name} before splitting it`);
+        return;
+      }
+      setHoleTool(false);
+      setHolePick(null);
+      setSplitState({ mode: 'x', offset: 0, keep: 'both', facePick: null });
+      setActiveModifyTool('split');
+      return;
+    }
+
+    if (assemblyScene.parts.length < 2) {
+      setStatusMessage('Add at least 2 parts in Assembly first');
+      return;
+    }
+    setHoleTool(false);
+    setHolePick(null);
+    setActiveModifyTool(tool);
+  }, [assemblyScene.parts.length, effectiveModifyTool, enterAssemblyMode, handleCancelModifyTool, mode, selectedAssemblyPart]);
 
   const handleInsertStartItem = useCallback((item, explicitMode) => {
     if (!item) return;
@@ -3005,6 +3286,7 @@ export default function Forge3D() {
                   onRebuildStale={() => rebuildStaleAssemblyParts()}
                   onSaveScene={handleSaveAssemblyScene}
                   onSelectPart={selectAssemblyPart}
+                  onSetPrimaryPart={setPrimaryAssemblyPart}
                   onToggleAutoRebuild={(enabled) => {
                     setAssemblyAutoRebuild(enabled);
                     if (enabled) rebuildStaleAssemblyParts();
@@ -3013,7 +3295,9 @@ export default function Forge3D() {
                   onToggleVisibility={toggleAssemblyPartVisibility}
                   parts={assemblyScene.parts}
                   rebuildingPartIds={rebuildingPartIds}
-                  selectedPartId={assemblyScene.selectedPartId}
+                  selectedPartId={normalizedSelection.selectedPartId}
+                  selectedPartIds={selectedPartIds}
+                  multiSelectActive={activeModifyTool === 'merge' || activeModifyTool === 'subtract' || activeModifyTool === 'intersect'}
                   staleCount={staleAssemblyPartCount}
                   unbuiltParts={assemblyScene.unbuiltParts || []}
                 />
@@ -3161,7 +3445,11 @@ export default function Forge3D() {
                 measurement={assemblyMeasurement}
                 metrics={selectedAssemblyMetrics}
                 onBooleanOperandChange={setBooleanOperandId}
-                onBooleanRun={handleRunBooleanOperation}
+                onBooleanRun={(operation) => (
+                  selectedAssemblyParts.length >= 2
+                    ? handleApplyMultiBoolean(operation)
+                    : handleRunBooleanOperation(operation)
+                )}
                 onBuildCurrentDesign={handleBuildCurrentDesign}
                 onCenterSelected={centerSelectedAssemblyPart}
                 onClearMeasurementHistory={handleClearMeasurementHistory}
@@ -3172,15 +3460,18 @@ export default function Forge3D() {
                 onPositionChange={handleAssemblyPositionInput}
                 onRebuildPart={(partId) => rebuildAssemblyPart(partId)}
                 onRefreshCurrentRender={refreshSelectedCurrentRenderPart}
+                onRemoveFromSelection={removeAssemblyPartFromSelection}
                 onResetParam={handleResetParam}
                 onRotationChange={handleAssemblyRotationInput}
                 onScaleChange={handleAssemblyScaleInput}
+                onSetPrimaryPart={setPrimaryAssemblyPart}
                 onToggleSnap={(enabled) => updateAssemblyScene((current) => ({ ...current, snap: { ...current.snap, enabled } }), { recordHistory: false })}
                 onUpdatePartParams={handleUpdateAssemblyPartParams}
                 onUpdatePartProfile={handleUpdateAssemblyPartProfile}
                 parsedParams={parsedParams}
                 part={selectedAssemblyPart}
                 rebuildingPart={Boolean(selectedAssemblyPart && rebuildingPartIds[selectedAssemblyPart.id])}
+                selectedParts={selectedAssemblyParts}
                 snap={assemblyScene.snap}
               />
             ) : (
@@ -3251,6 +3542,8 @@ export default function Forge3D() {
         </div>
         {/* 3D viewport */}
         <ViewportPane
+          activeModifyTool={effectiveModifyTool}
+          assemblyPartCount={assemblyScene.parts.length}
           buildElapsedMs={buildElapsedMs}
           buildStatusText={buildStatusDetail}
           building={building}
@@ -3269,14 +3562,23 @@ export default function Forge3D() {
           holePreview={holePreview}
           holeError={holeError}
           holeBusy={booleanBusy}
-          onToggleHole={() => {
-            setAssemblyMeasurement(DEFAULT_ASSEMBLY_MEASUREMENT);
-            setHolePick(null);
-            setHoleError('');
-            setHoleTool((current) => !current);
-          }}
+          modifyError={modifyError}
           onApplyHole={handleApplyHole}
-          onEnterAssembly={enterAssemblyMode}
+          onApplyMerge={() => handleApplyMultiBoolean('union')}
+          onApplySplit={handleApplySplit}
+          onApplySubtract={() => handleApplyMultiBoolean('subtract')}
+          onApplyIntersect={() => handleApplyMultiBoolean('intersect')}
+          onCancelModify={handleCancelModifyTool}
+          onOpenModifyTool={handleOpenModifyTool}
+          onSwapPrimary={swapPrimaryAssemblyPart}
+          selectedPart={selectedAssemblyPart}
+          selectedParts={selectedAssemblyParts}
+          splitState={splitState}
+          splitPreview={splitPreview}
+          onSplitStateChange={(patch) => {
+            setModifyError('');
+            setSplitState((current) => ({ ...current, ...patch }));
+          }}
           onResetView={() => setResetViewSignal(v => v + 1)}
           setViewSettings={setViewSettings}
           viewSettings={viewSettings}
