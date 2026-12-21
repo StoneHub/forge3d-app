@@ -38,13 +38,15 @@ npm run build
 npm run capture:release-screenshot
 ```
 
-The script launches Electron against the production renderer, loads the fixture, renders it through OpenSCAD, and writes:
+The script launches headless Electron with an isolated temporary user profile against the production renderer, loads the fixture, renders it through OpenSCAD, verifies the output PNG header and dimensions, and writes:
 
 ```text
 docs/screenshots/release/forge3d-showcase-<platform>.png
 ```
 
-Release screenshots are generated artifacts. They are not committed. CI uploads only the current matrix platform's exact filename. Screenshot failure warns but does not hide a successful package.
+Pass `--headed` (or `FORGE3D_HEADLESS=0`) only when inspecting the capture window interactively.
+
+Release screenshots are generated artifacts. They are not committed. CI runs screenshot capture in a dedicated `screenshots` matrix job separate from `package` so installer packaging results stay distinct from screenshot capture failures. Each platform job uploads its exact filename with `if-no-files-found: error`, and the `publish` job verifies all three platform images exist before uploading release assets.
 
 Start-catalog thumbnails are separate committed assets. Regenerate them only when their source changes:
 

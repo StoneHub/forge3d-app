@@ -34,9 +34,14 @@ const isMcpSession = process.env.FORGE3D_MCP_CHILD === '1' && typeof process.sen
 // Headless window (MCP or screenshot capture): never shows or takes focus,
 // but still draws so capturePage / viewport capture works unobtrusively.
 const isMcpHeadless = isMcpSession && process.env.FORGE3D_MCP_HEADLESS === '1'
+const isReleaseScreenshot = process.env.FORGE3D_RELEASE_SCREENSHOT === '1'
 const isHeadlessWindow = isMcpHeadless || process.env.FORGE3D_HEADLESS === '1'
 const mcpSessionRoot = isMcpSession ? fsSync.mkdtempSync(path.join(os.tmpdir(), 'forge3d-mcp-')) : null
+const screenshotSessionRoot = !isMcpSession && isReleaseScreenshot
+  ? (process.env.FORGE3D_SCREENSHOT_USER_DATA || fsSync.mkdtempSync(path.join(os.tmpdir(), 'forge3d-screenshot-')))
+  : null
 if (isMcpSession) app.setPath('userData', path.join(mcpSessionRoot, 'profile'))
+else if (screenshotSessionRoot) app.setPath('userData', path.join(screenshotSessionRoot, 'profile'))
 if (isDev && !isMcpSession) await import('@dev-feedback/electron/register')
 let mcpNativeRender = null
 let mcpShuttingDown = false
@@ -63,8 +68,17 @@ const ZOOM_MIN = 0.5
 const ZOOM_MAX = 2.5
 const ZOOM_STEP = 0.1
 
+let releaseScreenshotSettled = false
+
 function isReleaseScreenshotMode() {
   return process.env.FORGE3D_RELEASE_SCREENSHOT === '1'
+}
+
+function failReleaseScreenshot(reason) {
+  if (!isReleaseScreenshotMode() || releaseScreenshotSettled) return
+  releaseScreenshotSettled = true
+  console.error(`[ReleaseScreenshot] ${reason}`)
+  app.exit(1)
 }
 
 function buildStableChildProcessEnv(overrides = {}) {
@@ -500,8 +514,20 @@ function createWindow() {
   mainWin = win
   win.on('closed', () => {
     if (mainWin === win) mainWin = null
+    if (isReleaseScreenshotMode() && !releaseScreenshotSettled) {
+      failReleaseScreenshot('Window closed before release screenshot completed.')
+    }
   })
   mcpBridge?.watchWindow(win)
+  if (isReleaseScreenshotMode()) {
+    win.webContents.on('did-fail-load', (_event, errorCode, errorDescription, validatedURL, isMainFrame) => {
+      if (!isMainFrame) return
+      failReleaseScreenshot(`Renderer failed to load (${errorCode}): ${errorDescription}${validatedURL ? ` (${validatedURL})` : ''}`)
+    })
+    win.webContents.on('render-process-gone', (_event, details) => {
+      failReleaseScreenshot(`Renderer process exited unexpectedly (${details?.reason || 'unknown'}, code ${details?.exitCode ?? 'n/a'}).`)
+    })
+  }
   if (isMcpSession) {
     win.setTitle('Forge3D · isolated MCP session')
     win.on('page-title-updated', (event) => event.preventDefault())
@@ -1272,40 +1298,52 @@ ipcMain.handle('app:getLaunchContext', () => ({
 
 ipcMain.handle('releaseScreenshot:ready', async (event, payload = {}) => {
   if (!isReleaseScreenshotMode()) return { captured: false, reason: 'not-in-release-screenshot-mode' }
+  if (releaseScreenshotSettled) return { captured: false, reason: 'already-settled' }
 
   const win = BrowserWindow.fromWebContents(event.sender)
   const outputPath = process.env.FORGE3D_RELEASE_SCREENSHOT_OUTPUT
   const delayMs = Number.parseInt(process.env.FORGE3D_RELEASE_SCREENSHOT_DELAY_MS || '900', 10)
 
   if (!payload.ok) {
-    console.error('[ReleaseScreenshot] Renderer reported failure:', payload.error || 'unknown error')
-    app.exit(1)
+    failReleaseScreenshot(`Renderer reported failure: ${payload.error || 'unknown error'}`)
     return { captured: false, reason: 'renderer-failed' }
   }
 
   if (!win || win.isDestroyed()) {
-    console.error('[ReleaseScreenshot] BrowserWindow is not available')
-    app.exit(1)
+    failReleaseScreenshot('BrowserWindow is not available')
     return { captured: false, reason: 'window-missing' }
   }
 
   if (!outputPath) {
-    console.error('[ReleaseScreenshot] FORGE3D_RELEASE_SCREENSHOT_OUTPUT is required')
-    app.exit(1)
+    failReleaseScreenshot('FORGE3D_RELEASE_SCREENSHOT_OUTPUT is required')
     return { captured: false, reason: 'output-missing' }
   }
 
   try {
     await new Promise((resolve) => setTimeout(resolve, Number.isFinite(delayMs) ? delayMs : 900))
+    if (releaseScreenshotSettled || win.isDestroyed()) {
+      failReleaseScreenshot('BrowserWindow closed before capturePage() ran.')
+      return { captured: false, reason: 'window-closed' }
+    }
     await fs.mkdir(path.dirname(outputPath), { recursive: true })
     const image = await win.webContents.capturePage()
-    await fs.writeFile(outputPath, image.toPNG())
-    console.log('[ReleaseScreenshot] Captured', outputPath)
+    if (image.isEmpty()) {
+      failReleaseScreenshot('capturePage() returned an empty image.')
+      return { captured: false, reason: 'empty-image' }
+    }
+    const png = image.toPNG()
+    if (!png || png.length === 0) {
+      failReleaseScreenshot('PNG encoding produced an empty buffer.')
+      return { captured: false, reason: 'empty-png' }
+    }
+    const { width, height } = image.getSize()
+    await fs.writeFile(outputPath, png)
+    releaseScreenshotSettled = true
+    console.log(`[ReleaseScreenshot] Captured ${outputPath} (${width}x${height}, ${png.length} bytes)`)
     app.quit()
-    return { captured: true, outputPath }
+    return { captured: true, outputPath, width, height, bytes: png.length }
   } catch (err) {
-    console.error('[ReleaseScreenshot] Capture failed:', err.message)
-    app.exit(1)
+    failReleaseScreenshot(`Capture failed: ${err.message}`)
     return { captured: false, reason: err.message }
   }
 })
@@ -1734,7 +1772,7 @@ app.on('window-all-closed', () => {
   dependencyWatcher.close()
   assemblyProjectWatcher.close()
   assemblySourcesWatcher.close()
-  if (process.platform !== 'darwin' || isMcpSession) app.quit()
+  if (process.platform !== 'darwin' || isMcpSession || isReleaseScreenshotMode()) app.quit()
 })
 
 app.on('will-quit', () => {
@@ -1759,6 +1797,6 @@ app.on('before-quit', () => {
 })
 
 app.on('activate', () => {
-  if (isMcpSession || mcpShuttingDown) return
+  if (isMcpSession || mcpShuttingDown || isReleaseScreenshotMode()) return
   if (BrowserWindow.getAllWindows().length === 0) createWindow()
 })

@@ -35,13 +35,10 @@ jobs:
         include:
           - os: macos-15
             artifact: macos
-            screenshot: darwin
           - os: windows-2022
             artifact: windows
-            screenshot: win32
           - os: ubuntu-latest
             artifact: linux
-            screenshot: linux
 
     steps:
       - uses: actions/checkout@v4
@@ -59,20 +56,6 @@ jobs:
         with:
           python-version: '3.11'
 
-      - name: Install OpenSCAD on macOS
-        if: runner.os == 'macOS'
-        run: brew install --cask openscad@snapshot
-
-      - name: Install OpenSCAD on Windows
-        if: runner.os == 'Windows'
-        run: choco install openscad -y
-
-      - name: Install OpenSCAD on Linux
-        if: runner.os == 'Linux'
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y openscad xvfb
-
       - name: Install dependencies
         run: npm ci
 
@@ -81,20 +64,6 @@ jobs:
 
       - name: Build renderer
         run: npm run build
-
-      - name: Capture release screenshot
-        if: runner.os != 'Linux'
-        timeout-minutes: 5
-        continue-on-error: true
-        run: npm run capture:release-screenshot
-
-      - name: Capture release screenshot on Linux
-        if: runner.os == 'Linux'
-        timeout-minutes: 5
-        continue-on-error: true
-        run: xvfb-run --auto-servernum npm run capture:release-screenshot
-        env:
-          ELECTRON_DISABLE_SANDBOX: "1"
 
       - name: Report macOS release mode
         if: runner.os == 'macOS'
@@ -116,12 +85,71 @@ jobs:
             release/*.zip
           if-no-files-found: error
 
+  screenshots:
+    name: Capture screenshot ${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: macos-15
+            artifact: macos
+            screenshot: darwin
+          - os: windows-2022
+            artifact: windows
+            screenshot: win32
+          - os: ubuntu-latest
+            artifact: linux
+            screenshot: linux
+
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event_name == 'workflow_dispatch' && github.event.inputs.tag || github.ref }}
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install OpenSCAD on macOS
+        if: runner.os == 'macOS'
+        run: brew install --cask openscad@snapshot
+
+      - name: Install OpenSCAD on Windows
+        if: runner.os == 'Windows'
+        run: choco install openscad -y
+
+      - name: Install OpenSCAD on Linux
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y openscad xvfb
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Build renderer
+        run: npm run build
+
+      - name: Capture release screenshot
+        if: runner.os != 'Linux'
+        timeout-minutes: 5
+        run: npm run capture:release-screenshot
+
+      - name: Capture release screenshot on Linux
+        if: runner.os == 'Linux'
+        timeout-minutes: 5
+        run: xvfb-run --auto-servernum npm run capture:release-screenshot
+        env:
+          ELECTRON_DISABLE_SANDBOX: "1"
+
       - name: Upload release screenshots
         uses: actions/upload-artifact@v4
         with:
           name: forge3d-release-screenshots-${{ matrix.artifact }}
           path: docs/screenshots/release/forge3d-showcase-${{ matrix.screenshot }}.png
-          if-no-files-found: warn
+          if-no-files-found: error
 
   companion:
     name: Package MCP companion
@@ -148,7 +176,7 @@ jobs:
 
   publish:
     name: Publish GitHub Release
-    needs: [package, companion]
+    needs: [package, companion, screenshots]
     runs-on: ubuntu-latest
     if: startsWith(github.ref, 'refs/tags/') || github.event_name == 'workflow_dispatch'
     permissions:
@@ -195,6 +223,14 @@ jobs:
             -name '*.zip' -o \
             -name '*.png' \
           \) -print0)
+
+          for platform in darwin win32 linux; do
+            screenshot="release-assets/forge3d-showcase-${platform}.png"
+            if [ ! -s "$screenshot" ]; then
+              echo "Missing required release screenshot: $screenshot" >&2
+              exit 1
+            fi
+          done
 
           find release-assets -type f -print0 | xargs -0 gh release upload "$RELEASE_TAG" --clobber
           (cd release-assets && sha256sum * > SHA256SUMS.txt)
