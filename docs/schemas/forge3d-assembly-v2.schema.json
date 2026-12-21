@@ -120,6 +120,7 @@
               "items": { "type": "string", "minLength": 1 }
             },
             "hole": { "type": "object" },
+            "split": { "type": "object" },
             "scad": { "type": "string" },
             "frozen": { "type": "boolean" }
           },
@@ -132,6 +133,15 @@
             "depth": { "type": "number", "exclusiveMinimum": 0 },
             "through": { "type": "boolean" },
             "hole": { "type": "object" },
+            "scad": { "type": "string" },
+            "frozen": { "type": "boolean" }
+          },
+          "required": ["kind"]
+        },
+        {
+          "properties": {
+            "kind": { "const": "split" },
+            "split": { "type": "object" },
             "scad": { "type": "string" },
             "frozen": { "type": "boolean" }
           },

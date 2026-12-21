@@ -16,7 +16,7 @@ const PARAM_NAME_PATTERN = /^[A-Za-z_$][A-Za-z0-9_$]*$/;
 const ALLOWED_PROFILES = new Set(['quick', 'final']);
 const KNOWN_PROJECT_SOURCE_KEYS = new Set([
   'kind', 'path', 'code', 'origin', 'params', 'profile', 'operation', 'operands',
-  'diameter', 'depth', 'through', 'hole', 'scad', 'frozen',
+  'diameter', 'depth', 'through', 'hole', 'split', 'scad', 'frozen',
 ]);
 
 // Trim float noise so a saved file diffs cleanly (90, not 89.99999999999999).
@@ -80,6 +80,7 @@ function extraSourceKeys(projectSource = {}) {
 function appData(metadata) {
   return {
     ...(metadata.hole ? { hole: metadata.hole } : {}),
+    ...(metadata.split ? { split: metadata.split } : {}),
     ...(typeof metadata.scad === 'string' ? { scad: metadata.scad } : {}),
   };
 }
@@ -111,6 +112,8 @@ export function partSourceToProject(part) {
         : { ...extra, kind: 'derived', operation: metadata.operation || null, operands: [], ...appData(metadata), frozen: true };
     case 'hole':
       return { ...extra, kind: 'hole', ...(metadata.hole ? appData(metadata) : { frozen: true }) };
+    case 'split':
+      return { ...extra, kind: 'split', ...(metadata.split ? appData(metadata) : { frozen: true }) };
     default:
       return { ...extra, kind: source.kind || 'unknown', frozen: true };
   }
@@ -140,6 +143,8 @@ export function projectSourceToPart(projectSource = {}) {
       };
     case 'hole':
       return { source: { kind: 'hole', filePath: null, ...frozen, ...withExtra }, metadata: appData(projectSource) };
+    case 'split':
+      return { source: { kind: 'split', filePath: null, ...frozen, ...withExtra }, metadata: appData(projectSource) };
     default:
       return { source: { kind: projectSource.kind || 'unknown', filePath: null, frozen: true, ...withExtra }, metadata: {} };
   }
@@ -273,11 +278,13 @@ export function openAssemblyProject({ doc, meshes = {}, partStatuses = {} }) {
       locked: entry.locked === true,
     }));
   }
+  const selectedPartId = parts[0]?.id || null;
   return {
     scene: {
       parts,
       unbuiltParts,
-      selectedPartId: parts[0]?.id || null,
+      selectedPartId,
+      selectedPartIds: selectedPartId ? [selectedPartId] : [],
       snap: {
         enabled: doc?.snap?.enabled !== false,
         translateStepMm: Number(doc?.snap?.translateStepMm) > 0 ? Number(doc.snap.translateStepMm) : 1,

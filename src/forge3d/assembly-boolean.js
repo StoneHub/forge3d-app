@@ -137,6 +137,7 @@ export function applyAssemblyBooleanResult(scene, { derivedPart, operandIds = []
       derivedPart,
     ],
     selectedPartId: derivedPart.id,
+    selectedPartIds: [derivedPart.id],
   };
 }
 

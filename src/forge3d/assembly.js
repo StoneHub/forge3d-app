@@ -224,9 +224,11 @@ export function deserializeAssemblyScene(payload) {
     geometry: createAssemblyGeometryFromPayload(part.geometry),
   }));
 
+  const selectedPartId = parts.some((part) => part.id === payload?.selectedPartId) ? payload.selectedPartId : parts[0]?.id || null;
   return {
     parts,
-    selectedPartId: parts.some((part) => part.id === payload?.selectedPartId) ? payload.selectedPartId : parts[0]?.id || null,
+    selectedPartId,
+    selectedPartIds: selectedPartId ? [selectedPartId] : [],
     snap: {
       enabled: payload?.snap?.enabled !== false,
       translateStepMm: Number(payload?.snap?.translateStepMm) > 0 ? Number(payload.snap.translateStepMm) : 1,

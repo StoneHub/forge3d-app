@@ -9,7 +9,9 @@ function SourceBadge({ colors, source }) {
         ? 'Inline SCAD'
         : source?.kind === 'derived'
           ? 'Derived'
-          : source?.kind === 'hole' ? 'Cutter' : 'STL';
+          : source?.kind === 'hole'
+            ? 'Cutter'
+            : source?.kind === 'split' ? 'Split' : 'STL';
 
   return (
     <span
@@ -100,16 +102,25 @@ export default function AssemblySidebar({
   onRebuildStale,
   onSaveScene,
   onSelectPart,
+  onSetPrimaryPart,
   onToggleAutoRebuild,
   onToggleLock,
   onToggleVisibility,
   parts,
   rebuildingPartIds = {},
   selectedPartId,
+  selectedPartIds = [],
+  multiSelectActive = false,
   staleCount = 0,
   unbuiltParts = [],
 }) {
   const totalCount = parts.length + unbuiltParts.length;
+  const effectiveSelectedIds = selectedPartIds.length > 0
+    ? selectedPartIds
+    : (selectedPartId ? [selectedPartId] : []);
+  const selectedSet = new Set(effectiveSelectedIds);
+  const selectedCount = effectiveSelectedIds.length;
+  const secondaryBorder = colors.textSoft === '#f2f4f8' ? '#4fc3f7' : '#1565c0';
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: '12px', overflowX: 'hidden' }}>
@@ -229,11 +240,28 @@ export default function AssemblySidebar({
         </div>
       )}
 
-      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '6px' }}>
         <span style={{ fontSize: '11px', color: colors.textMuted, fontWeight: 800, textTransform: 'uppercase', letterSpacing: '0.5px' }}>
           Assembly Parts
         </span>
-        <span style={{ fontSize: '11px', color: colors.textMuted, fontWeight: 700 }}>{totalCount}</span>
+        <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+          {selectedCount > 1 && (
+            <span
+              data-testid="assembly-selection-count"
+              style={{
+                fontSize: '10px',
+                fontWeight: 800,
+                color: colors.accentFg || '#120e0c',
+                background: colors.accent,
+                borderRadius: '999px',
+                padding: '2px 7px',
+              }}
+            >
+              {selectedCount} selected
+            </span>
+          )}
+          <span style={{ fontSize: '11px', color: colors.textMuted, fontWeight: 700 }}>{totalCount}</span>
+        </div>
       </div>
 
       {totalCount === 0 ? (
@@ -243,20 +271,24 @@ export default function AssemblySidebar({
       ) : (
         <div style={{ display: 'flex', flexDirection: 'column', gap: '8px', overflowX: 'hidden' }}>
           {parts.map((part) => {
-            const selected = part.id === selectedPartId;
+            const isPrimary = part.id === selectedPartId;
+            const isSelected = selectedSet.has(part.id);
             const rebuilding = Boolean(rebuildingPartIds[part.id]);
             return (
               <div
                 key={part.id}
                 style={{
-                  border: `1px solid ${selected ? colors.accent : colors.border}`,
-                  background: selected ? `${colors.accent}12` : colors.bgPanel,
+                  border: `1px solid ${isPrimary ? colors.accent : isSelected ? secondaryBorder : colors.border}`,
+                  background: isPrimary ? `${colors.accent}14` : isSelected ? `${secondaryBorder}14` : colors.bgPanel,
                   borderRadius: '12px',
                   padding: '10px',
                 }}
               >
                 <button
-                  onClick={() => onSelectPart(part.id)}
+                  onClick={(event) => onSelectPart(part.id, {
+                    toggle: Boolean(event.metaKey || event.ctrlKey || multiSelectActive),
+                    range: Boolean(event.shiftKey),
+                  })}
                   style={{
                     width: '100%',
                     border: 'none',
@@ -275,6 +307,20 @@ export default function AssemblySidebar({
                     {part.name}
                   </span>
                   <div style={{ display: 'flex', alignItems: 'center', gap: '6px', flexWrap: 'wrap' }}>
+                    {selectedCount > 1 && isPrimary && (
+                      <span
+                        style={{
+                          fontSize: '10px',
+                          fontWeight: 800,
+                          color: colors.accentFg || '#120e0c',
+                          background: colors.accent,
+                          borderRadius: '999px',
+                          padding: '2px 7px',
+                        }}
+                      >
+                        Primary
+                      </span>
+                    )}
                     <SourceBadge colors={colors} source={part.source} />
                     <StatusBadge colors={colors} rebuilding={rebuilding} status={part.status} title={part.statusDetail} />
                     {part.locked && (
@@ -283,6 +329,24 @@ export default function AssemblySidebar({
                   </div>
                 </button>
                 <div style={{ display: 'flex', gap: '6px', marginTop: '10px', flexWrap: 'wrap' }}>
+                  {selectedCount > 1 && isSelected && !isPrimary && onSetPrimaryPart && (
+                    <button
+                      onClick={() => onSetPrimaryPart(part.id)}
+                      style={{
+                        flex: '1 1 100%',
+                        borderRadius: '8px',
+                        border: `1px solid ${secondaryBorder}66`,
+                        background: `${secondaryBorder}16`,
+                        color: secondaryBorder,
+                        cursor: 'pointer',
+                        fontSize: '11px',
+                        fontWeight: 700,
+                        padding: '4px 8px',
+                      }}
+                    >
+                      Make primary
+                    </button>
+                  )}
                   <IconButton
                     active={part.visible !== false}
                     colors={colors}
