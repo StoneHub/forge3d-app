@@ -1,7 +1,28 @@
 // One Export entry point: pick what to make, then the matching flow opens.
-export default function ExportDialog({ colors, mode = 'design', open, onClose, onExportStl, onExportCncGcode, onPrint }) {
+export default function ExportDialog({
+  colors,
+  mode = 'design',
+  open,
+  onClose,
+  onExportStl,
+  onExportSelectedStl,
+  onExportCncGcode,
+  onPrint,
+  selectedVisibleCount = 0,
+  selectedPrimaryName = '',
+}) {
   if (!open) return null;
   const assembly = mode === 'assembly';
+  const selectedDisabled = selectedVisibleCount <= 0;
+  const selectedTitle = selectedVisibleCount > 1
+    ? `Selected parts STL (${selectedVisibleCount})`
+    : 'Selected part STL';
+  const selectedDetail = selectedVisibleCount === 1
+    ? `Export only "${selectedPrimaryName || 'selected part'}" as a Z-up STL.`
+    : selectedVisibleCount > 1
+      ? `Export the ${selectedVisibleCount} selected visible parts as one Z-up STL.`
+      : 'Select a visible part to export it on its own.';
+
   const choices = [
     {
       id: 'stl',
@@ -9,6 +30,14 @@ export default function ExportDialog({ colors, mode = 'design', open, onClose, o
       detail: assembly ? 'One mesh of every visible part, for a slicer or another CAD tool.' : 'The built model as a mesh, for a slicer or another CAD tool.',
       onChoose: onExportStl,
     },
+    ...(assembly ? [{
+      id: 'selected-stl',
+      title: selectedTitle,
+      detail: selectedDetail,
+      disabled: selectedDisabled,
+      titleAttr: selectedDisabled ? 'Select a visible part before exporting selected STL' : undefined,
+      onChoose: onExportSelectedStl,
+    }] : []),
     {
       id: 'print',
       title: '3D print',
@@ -36,6 +65,7 @@ export default function ExportDialog({ colors, mode = 'design', open, onClose, o
             type="button"
             data-export-choice={choice.id}
             disabled={choice.disabled}
+            title={choice.titleAttr}
             onClick={() => { onClose(); choice.onChoose?.(); }}
             style={{
               textAlign: 'left', background: colors.bgDarker, border: `1px solid ${colors.border}`, borderRadius: '10px', padding: '10px 12px',

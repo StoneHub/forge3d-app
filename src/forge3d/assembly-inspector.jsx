@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import ParamsSidebar from './params-sidebar.jsx';
+import { getMeasurementStaleReason } from './measurement.js';
 
 function NumberField({ colors, disabled = false, label, value, onChange, step = 1 }) {
   return (
@@ -149,6 +150,7 @@ function PartStatusPill({ colors, rebuilding, status }) {
 }
 
 export default function AssemblyInspector({
+  assemblyParts = [],
   booleanBusy = false,
   booleanBusyLabel = 'Working...',
   booleanOperandId,
@@ -532,19 +534,42 @@ export default function AssemblyInspector({
               Session Log
             </span>
             <div style={{ display: 'flex', flexDirection: 'column', gap: '8px', maxHeight: '190px', overflow: 'auto', paddingRight: '4px' }}>
-              {measurementHistory.map((entry, index) => (
-                <div key={entry.id || `${entry.distance}-${index}`} style={{ border: `1px solid ${colors.border}`, background: colors.bgPanel, borderRadius: '10px', padding: '10px', display: 'flex', flexDirection: 'column', gap: '4px' }}>
-                  <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '8px', flexWrap: 'wrap' }}>
-                    <span style={{ color: colors.textSoft, fontSize: '12px', fontWeight: 800 }}>{entry.distance.toFixed(2)} mm</span>
-                    <span style={{ color: colors.textMuted, fontSize: '10px', fontWeight: 700 }}>{entry.label || 'Measurement'}</span>
-                  </div>
-                  {entry.points?.map((point, pointIndex) => (
-                    <div key={`${entry.id || index}-${pointIndex}`} style={{ color: colors.textMuted, fontSize: '10px', lineHeight: 1.5 }}>
-                      P{pointIndex + 1}: {formatMeasurementPoint(point)}
+              {measurementHistory.map((entry, index) => {
+                const staleReason = getMeasurementStaleReason(entry, assemblyParts);
+                return (
+                  <div key={entry.id || `${entry.distance}-${index}`} style={{ border: `1px solid ${staleReason ? `${colors.warn}66` : colors.border}`, background: colors.bgPanel, borderRadius: '10px', padding: '10px', display: 'flex', flexDirection: 'column', gap: '4px' }}>
+                    <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '8px', flexWrap: 'wrap' }}>
+                      <div style={{ display: 'inline-flex', alignItems: 'center', gap: '6px' }}>
+                        <span style={{ color: colors.textSoft, fontSize: '12px', fontWeight: 800 }}>{entry.distance.toFixed(2)} mm</span>
+                        {staleReason && (
+                          <span
+                            title={staleReason}
+                            data-measurement-stale="true"
+                            style={{
+                              fontSize: '9px',
+                              fontWeight: 800,
+                              textTransform: 'uppercase',
+                              letterSpacing: '0.4px',
+                              color: colors.warn,
+                              background: `${colors.warn}18`,
+                              borderRadius: '999px',
+                              padding: '1px 6px',
+                            }}
+                          >
+                            Stale
+                          </span>
+                        )}
+                      </div>
+                      <span style={{ color: colors.textMuted, fontSize: '10px', fontWeight: 700 }}>{entry.label || 'Measurement'}</span>
                     </div>
-                  ))}
-                </div>
-              ))}
+                    {entry.points?.map((point, pointIndex) => (
+                      <div key={`${entry.id || index}-${pointIndex}`} style={{ color: colors.textMuted, fontSize: '10px', lineHeight: 1.5 }}>
+                        P{pointIndex + 1}: {formatMeasurementPoint(point)}
+                      </div>
+                    ))}
+                  </div>
+                );
+              })}
             </div>
           </div>
         )}

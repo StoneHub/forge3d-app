@@ -5,7 +5,13 @@ import {
   isCurrentDesignRender,
   refreshAssemblyPartFromRender,
 } from './forge3d/assembly-refresh.js';
-import { cloneMeasurementState, clearMeasurementDraft, appendMeasurementPick } from './forge3d/measurement.js';
+import {
+  appendMeasurementPick,
+  clearMeasurementDraft,
+  cloneMeasurementState,
+  getAssemblyPartMeasurementSignature,
+  seedMeasurementPartSnapshots,
+} from './forge3d/measurement.js';
 import { createHoleTool } from './forge3d/surface-hole.js';
 import {
   getOrderedSelectedParts,
@@ -34,7 +40,7 @@ import ExportDialog from "./forge3d/export-dialog.jsx";
 import { DEFAULT_FILE_NAME, getDefaultWorkspace, loadWorkspace, saveWorkspace } from "./forge3d/workspace.js";
 import { CodeEditor } from "./forge3d/editor.jsx";
 import { extractOpenScadSymbols } from "./forge3d/editor-language.js";
-import { exportSceneToSTL } from "./forge3d/exporter.js";
+import { exportAssemblyPartsToSTL, exportSceneToSTL, sanitizeExportFileName } from "./forge3d/exporter.js";
 import { generateGrblGcode } from "./forge3d/gcode-export.js";
 import GcodeExportDialog from "./forge3d/gcode-export-dialog.jsx";
 import { parseSTL } from "./forge3d/stl-parser.js";
@@ -526,6 +532,7 @@ export default function Forge3D() {
     setActiveModifyTool(null);
   }, [mode, stlGeometry, assemblyScene.parts]);
   const [assemblyBooleanState, setAssemblyBooleanState] = useState({ running: false, operation: null });
+  const [lastBooleanFailure, setLastBooleanFailure] = useState(null);
   const [building, setBuilding] = useState(false);
   const [lspDiagnostics, setLspDiagnostics] = useState({ errors: [], warnings: [], markers: [] });
   const [showDiffEditor, setShowDiffEditor] = useState(false);
@@ -748,6 +755,7 @@ export default function Forge3D() {
     setAssemblyMeasurement(DEFAULT_ASSEMBLY_MEASUREMENT);
     setAssemblyScenePath(null);
     setBooleanOperandId(null);
+    if (typeof setLastBooleanFailure === 'function') setLastBooleanFailure(null);
     if (!keepMode) setMode('design');
   }, [clearBuildTimeout, forgeAPI, updateCurrentRenderMeta]);
 
@@ -769,6 +777,11 @@ export default function Forge3D() {
   const resolveAssemblyPartName = useCallback((partId) => (
     assemblyScene.parts.find((part) => part.id === partId)?.name || 'Measurement'
   ), [assemblyScene.parts]);
+
+  const resolveAssemblyPartSnapshot = useCallback((partId) => {
+    const part = latestAssemblySceneRef.current.parts.find((entry) => entry.id === partId);
+    return getAssemblyPartMeasurementSignature(part);
+  }, []);
 
   const undoAssemblyScene = useCallback(() => {
     let changed = false;
@@ -800,14 +813,19 @@ export default function Forge3D() {
     if (!payload?.position) return;
     let nextStatus = null;
     setAssemblyMeasurement((current) => {
-      const { entry, nextMeasurement } = appendMeasurementPick(current, payload, resolveAssemblyPartName);
+      const { entry, nextMeasurement } = appendMeasurementPick(
+        current,
+        payload,
+        resolveAssemblyPartName,
+        resolveAssemblyPartSnapshot,
+      );
       nextStatus = entry
         ? `Logged measurement ${entry.distance.toFixed(2)} mm`
         : 'First point picked. Click a second point to log the measurement.';
       return nextMeasurement;
     });
     if (nextStatus) setStatusMessage(nextStatus);
-  }, [resolveAssemblyPartName]);
+  }, [resolveAssemblyPartName, resolveAssemblyPartSnapshot]);
 
   const handleMeasurementPrimaryAction = useCallback(() => {
     setHoleTool(false);
@@ -1145,7 +1163,10 @@ export default function Forge3D() {
           partStatuses: payload.partStatuses || {},
         });
         nextScene = opened.scene;
-        nextMeasurement = opened.measurement || DEFAULT_ASSEMBLY_MEASUREMENT;
+        const rawMeasurement = opened.measurement || DEFAULT_ASSEMBLY_MEASUREMENT;
+        nextMeasurement = typeof seedMeasurementPartSnapshots === 'function'
+          ? { ...rawMeasurement, history: seedMeasurementPartSnapshots(rawMeasurement.history, nextScene.parts) }
+          : rawMeasurement;
         if (opened.unavailable.length) notes.push(`${opened.unavailable.length} part${opened.unavailable.length === 1 ? ' has' : 's have'} no cached mesh yet and ${opened.unavailable.length === 1 ? 'stays' : 'stay'} in the file: ${opened.unavailable.join(', ')}`);
         if (payload.missingSources?.length) notes.push(`missing source: ${payload.missingSources.join(', ')}`);
       } else {
@@ -1155,6 +1176,7 @@ export default function Forge3D() {
       if (assemblyProjectSessionRef?.current !== undefined) assemblyProjectSessionRef.current += 1;
       partBuildTokensRef?.current?.clear?.();
       if (typeof setRebuildingPartIds === 'function') setRebuildingPartIds({});
+      if (typeof setLastBooleanFailure === 'function') setLastBooleanFailure(null);
       if (typeof setPendingAssemblyExternalSnapshot === 'function') setPendingAssemblyExternalSnapshot(null);
       if (typeof setShowAssemblyExternalDiff === 'function') setShowAssemblyExternalDiff(false);
       const nextScenePath = payload.filePath || null;
@@ -1210,6 +1232,7 @@ export default function Forge3D() {
     const requestId = `assembly-boolean-${++booleanRequestIdRef.current}`;
     activeBooleanRequestIdRef.current = requestId;
     setAssemblyBooleanState({ running: true, operation });
+    if (typeof setLastBooleanFailure === 'function') setLastBooleanFailure(null);
 
     try {
       const response = await forgeAPI.runAssemblyBoolean({ requestId, ...intent });
@@ -1219,7 +1242,11 @@ export default function Forge3D() {
         throw staleError;
       }
       if (!response?.ok) {
-        throw createBooleanError(response, operation);
+        const booleanError = createBooleanError(response, operation, { operands });
+        if (typeof setLastBooleanFailure === 'function' && !booleanError.cancelled) {
+          setLastBooleanFailure(booleanError.failureRecord || null);
+        }
+        throw booleanError;
       }
       const derivedPart = createDerivedBooleanPart({ intent, result: response, name, extraMetadata });
       return {
@@ -1535,7 +1562,10 @@ export default function Forge3D() {
       partStatuses: openedPayload.partStatuses || {},
     });
     const nextScene = opened.scene;
-    const nextMeasurement = opened.measurement || DEFAULT_ASSEMBLY_MEASUREMENT;
+    const rawMeasurement = opened.measurement || DEFAULT_ASSEMBLY_MEASUREMENT;
+    const nextMeasurement = typeof seedMeasurementPartSnapshots === 'function'
+      ? { ...rawMeasurement, history: seedMeasurementPartSnapshots(rawMeasurement.history, nextScene.parts) }
+      : rawMeasurement;
     assemblyProjectSessionRef.current += 1;
     partBuildTokensRef.current.clear();
     setRebuildingPartIds({});
@@ -2775,6 +2805,59 @@ export default function Forge3D() {
     }
   }, [assemblyScenePath, currentFileName, currentFilePath, forgeAPI, mode, scene]);
 
+  const selectedVisibleAssemblyParts = useMemo(
+    () => selectedAssemblyParts.filter((part) => part.visible !== false),
+    [selectedAssemblyParts],
+  );
+
+  const handleExportSelectedSTL = useCallback(async () => {
+    if (mode !== 'assembly' || selectedVisibleAssemblyParts.length === 0) {
+      setStatusMessage('Select a visible part before exporting selected STL');
+      return;
+    }
+    const primary = selectedVisibleAssemblyParts[0];
+    const baseName = selectedVisibleAssemblyParts.length === 1
+      ? sanitizeExportFileName(primary.name, 'part')
+      : `${sanitizeExportFileName(primary.name, 'selection')}-selected`;
+    const sourcePath = assemblyScenePath || primary.source?.filePath || currentFilePath || null;
+    try {
+      const content = exportAssemblyPartsToSTL(selectedVisibleAssemblyParts);
+      const saved = await forgeAPI.saveStlFile({ content, suggestedName: `${baseName}.stl`, sourcePath });
+      if (!saved) return;
+      setStatusMessage(
+        selectedVisibleAssemblyParts.length === 1
+          ? `Exported selected part STL as ${saved.name || `${baseName}.stl`}`
+          : `Exported ${selectedVisibleAssemblyParts.length} selected parts STL as ${saved.name || `${baseName}.stl`}`,
+      );
+    } catch (error) {
+      setStatusMessage(`STL export failed: ${error.message}`);
+    }
+  }, [assemblyScenePath, currentFilePath, forgeAPI, mode, selectedVisibleAssemblyParts]);
+
+  const handleCopyBooleanError = useCallback(async (failure) => {
+    if (!failure?.copyText) return;
+    try {
+      await forgeAPI.writeClipboardText?.(failure.copyText);
+      setStatusMessage('Copied boolean error details to clipboard');
+    } catch (error) {
+      setStatusMessage(`Copy failed: ${error.message}`);
+    }
+  }, [forgeAPI]);
+
+  const handleOpenBooleanWrapper = useCallback(async (wrapperPath) => {
+    if (!wrapperPath || typeof forgeAPI.openBooleanWrapper !== 'function') return;
+    try {
+      const res = await forgeAPI.openBooleanWrapper(wrapperPath);
+      if (res?.ok) {
+        setStatusMessage(`Opened boolean wrapper: ${res.filePath || wrapperPath}`);
+      } else {
+        setStatusMessage(res?.error || 'Could not open boolean wrapper');
+      }
+    } catch (error) {
+      setStatusMessage(`Could not open boolean wrapper: ${error.message}`);
+    }
+  }, [forgeAPI]);
+
   const handleExportGcode = useCallback(async (settings) => {
     if (!scene) throw new Error('Build the model before exporting G-code.');
     const baseName = mode === 'assembly'
@@ -3147,8 +3230,11 @@ export default function Forge3D() {
         open={exportDialogOpen}
         onClose={() => setExportDialogOpen(false)}
         onExportStl={handleExportSTL}
+        onExportSelectedStl={handleExportSelectedSTL}
         onExportCncGcode={() => setGcodeDialogOpen(true)}
         onPrint={() => setSlicePanelOpen(true)}
+        selectedVisibleCount={selectedVisibleAssemblyParts.length}
+        selectedPrimaryName={selectedVisibleAssemblyParts[0]?.name || ''}
       />
       {sliceViewOpen && (
         <SlicePanel
@@ -3434,6 +3520,7 @@ export default function Forge3D() {
             )}
             {mode === 'assembly' ? (
               <AssemblyInspector
+                assemblyParts={assemblyScene.parts}
                 booleanBusy={booleanBusy}
                 booleanBusyLabel={assemblyBooleanState.operation ? `${assemblyBooleanState.operation}...` : 'Working...'}
                 booleanOperandId={booleanOperandId}
@@ -3518,11 +3605,14 @@ export default function Forge3D() {
               allErrors={allErrors}
               allWarnings={allWarnings}
               askAI={askAI}
+              booleanFailure={lastBooleanFailure}
               collapsed={bottomPanelCollapsed}
               colors={colors}
               jumpToLine={jumpToLine}
               lspStatus={lspStatus}
               onActiveTabChange={handleBottomTabChange}
+              onCopyBooleanError={handleCopyBooleanError}
+              onOpenBooleanWrapper={handleOpenBooleanWrapper}
               result={result}
               statusMessage={statusMessage}
             />

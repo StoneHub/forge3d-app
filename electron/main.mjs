@@ -1,4 +1,4 @@
-import { app, BrowserWindow, Menu, dialog, ipcMain, shell } from 'electron'
+import { app, BrowserWindow, Menu, clipboard, dialog, ipcMain, shell } from 'electron'
 import fs from 'fs/promises'
 import fsSync from 'fs'
 import path from 'path'
@@ -908,9 +908,13 @@ const renderScadSource = createScadSourceRenderer({
   createPaths: buildRenderPaths,
 })
 
+const preserveFailedBooleanWrapper = isDev || process.env.FORGE3D_KEEP_FAILED_BOOLEAN_WRAPPER === '1'
+let lastFailedBooleanWrapperPath = null
+
 const openScadBooleanAdapter = createOpenScadBooleanAdapter({
   renderInput: renderScadInput,
   createWorkDir: () => fs.mkdtemp(path.join(getRenderScratchDir(), 'boolean-')),
+  preserveFailedWrapper: preserveFailedBooleanWrapper,
 })
 
 function renderScadCode(code, options = {}) {
@@ -1143,12 +1147,14 @@ ipcMain.handle('assembly:runBoolean', async (_event, payload = {}) => {
         requestId,
         timeoutMs: OPENSCAD_BOOLEAN_TIMEOUT_MS,
         emitProgress: false,
+        preserveFailedWrapper: preserveFailedBooleanWrapper,
         onSession: (session) => {
           sessionRef = session
           activeAssemblyBoolean = session
         },
       },
     )
+    lastFailedBooleanWrapperPath = null
     return {
       ok: true,
       engine: result.engine,
@@ -1164,6 +1170,9 @@ ipcMain.handle('assembly:runBoolean', async (_event, payload = {}) => {
       },
     }
   } catch (err) {
+    lastFailedBooleanWrapperPath = typeof err?.diagnostics?.wrapperPath === 'string'
+      ? err.diagnostics.wrapperPath
+      : null
     return {
       ok: false,
       error: err.forgeMessage || err.message || String(err),
@@ -1176,6 +1185,7 @@ ipcMain.handle('assembly:runBoolean', async (_event, payload = {}) => {
         elapsedMs: err.elapsedMs || null,
         cancelled: Boolean(err.cancelled),
         timedOut: Boolean(err.timedOut),
+        wrapperPath: null,
       },
     }
   } finally {
@@ -1199,6 +1209,31 @@ ipcMain.handle('assembly:cancelBoolean', async (_event, { requestId } = {}) => {
   } catch (err) {
     return { cancelled: false, reason: err.message }
   }
+})
+
+ipcMain.handle('assembly:openBooleanWrapper', async (_event, { wrapperPath } = {}) => {
+  const target = typeof wrapperPath === 'string' && wrapperPath.trim()
+    ? path.resolve(wrapperPath.trim())
+    : lastFailedBooleanWrapperPath
+  if (!target) return { ok: false, error: 'No preserved boolean wrapper is available.' }
+
+  const scratchRoot = path.resolve(getRenderScratchDir())
+  const relative = path.relative(scratchRoot, target)
+  const insideScratch = Boolean(relative && !relative.startsWith('..') && !path.isAbsolute(relative))
+  if (!insideScratch || path.basename(target) !== 'boolean.scad') {
+    return { ok: false, error: 'Invalid boolean wrapper path.' }
+  }
+  if (!fsSync.existsSync(target)) {
+    return { ok: false, error: 'The boolean wrapper file is no longer on disk.' }
+  }
+  if (isHeadlessWindow) {
+    return { ok: true, filePath: target, headless: true }
+  }
+  const openError = await shell.openPath(target)
+  if (openError) {
+    shell.showItemInFolder(target)
+  }
+  return { ok: true, filePath: target }
 })
 
 ipcMain.handle('assembly:readProject', async (_event, filePath) => {
@@ -1359,6 +1394,13 @@ ipcMain.handle('releaseScreenshot:ready', async (event, payload = {}) => {
 ipcMain.handle('system:openExternal', async (_event, url) => {
   if (!isAllowedExternalUrl(url)) return false
   await shell.openExternal(url)
+  return true
+})
+
+ipcMain.handle('clipboard:readText', () => clipboard.readText())
+
+ipcMain.handle('clipboard:writeText', (_event, text) => {
+  clipboard.writeText(String(text ?? ''))
   return true
 })
 

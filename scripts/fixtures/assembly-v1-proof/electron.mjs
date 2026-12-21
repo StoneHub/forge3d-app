@@ -316,7 +316,11 @@ async function runProof() {
     // Save guard.forge3d with elevated design-a, then open unrelated design-b.scad in Design Mode.
     queueSave(guardProjectPath);
     await clickButton({ prefix: 'Save Scene' });
-    await waitFor(`document.body.innerText.includes('Saved guard.forge3d')`, 'saved guard.forge3d');
+    await waitFor(
+      `!Array.from(document.querySelectorAll('button')).some((b) => b.textContent.trim() === 'Save Scene *')`,
+      'saved guard.forge3d',
+    );
+    await fs.access(guardProjectPath);
 
     await clickButton({ exact: 'Design' });
     await waitFor(`Boolean(document.querySelector('button[aria-label="Open"]'))`, 'returned to Design Mode');
@@ -633,6 +637,122 @@ async function runProof() {
     approx(liveRebuiltPlate.metrics.Depth, 26, 'live rebuilt plate depth');
     await captureScreenshot('02-refreshed-assembly.png');
     checks.push('Verified live watcher stale detection, lock guard, failed-build last-good preservation, Locate relink, manual rebuild, and live auto-rebuild preserving all transforms');
+
+    // ── Gate 6b (#81): Export selected part STL only (excluding other visible parts) ──
+    await selectPartInSidebar('plate');
+    const selectedExportPath = path.join(projectB, 'selected-plate.stl');
+    queueSave(selectedExportPath);
+    await clickButton({ exact: 'Export' });
+    await waitFor(`Boolean(document.querySelector('button[data-export-choice="selected-stl"]'))`, 'Export dialog shows Selected part STL');
+    await captureScreenshot('04-export-selected-dialog.png');
+    await clickButton({ selector: 'button[data-export-choice="selected-stl"]' });
+    const selectedExportDeadline = Date.now() + 20_000;
+    while (Date.now() < selectedExportDeadline) {
+      const size = await fs.stat(selectedExportPath).then((s) => s.size, () => 0);
+      if (size > 100) break;
+      await pause(100);
+    }
+    const selectedParsed = parseSTL(new Uint8Array(await fs.readFile(selectedExportPath)));
+    assert.equal(selectedParsed.triangleCount, 12, 'Selected part STL must contain only plate (12 triangles), not boss');
+    const selMin = [Infinity, Infinity, Infinity];
+    const selMax = [-Infinity, -Infinity, -Infinity];
+    for (let i = 0; i < selectedParsed.vertices.length; i += 1) {
+      const axis = i % 3;
+      selMin[axis] = Math.min(selMin[axis], selectedParsed.vertices[i]);
+      selMax[axis] = Math.max(selMax[axis], selectedParsed.vertices[i]);
+    }
+    // plate only (Z-up): X:[-2, 10], Y:[4, 30], Z:[5, 13]
+    approx(selMin[0], -2, 'selected STL min X');
+    approx(selMax[0], 10, 'selected STL max X (boss excluded)');
+    approx(selMin[1], 4, 'selected STL min Y');
+    approx(selMax[1], 30, 'selected STL max Y');
+    approx(selMin[2], 5, 'selected STL min Z');
+    approx(selMax[2], 13, 'selected STL max Z');
+    checks.push('Exported Selected part STL via GUI Export dialog with exact Z-up bounds and other visible parts excluded (#81)');
+
+    // ── Gate 6c (#82): Logged measurements mark Stale when referenced part moves while untouched part stays clean ──
+    await clickButton({ prefix: 'Save Scene' });
+    await waitFor(`!Array.from(document.querySelectorAll('button')).some((b) => b.textContent.trim() === 'Save Scene *')`, 'saved rig.forge3d before measurement test');
+    const docForMeasure = JSON.parse(await fs.readFile(projectBPath, 'utf8'));
+    const platePartId = docForMeasure.parts.find((p) => p.name === 'plate').id;
+    const bossPartId = docForMeasure.parts.find((p) => p.name === 'boss').id;
+    docForMeasure.measurements = [
+      {
+        id: 'm-plate',
+        label: 'plate',
+        distance: 12,
+        createdAt: 1700000000001,
+        points: [
+          { position: [-2, 4, 5], partId: platePartId },
+          { position: [10, 4, 5], partId: platePartId },
+        ],
+      },
+      {
+        id: 'm-boss',
+        label: 'boss',
+        distance: 20,
+        createdAt: 1700000000002,
+        points: [
+          { position: [4, 6, 7], partId: bossPartId },
+          { position: [24, 6, 7], partId: bossPartId },
+        ],
+      },
+    ];
+    await fs.writeFile(projectBPath, `${JSON.stringify(docForMeasure, null, 2)}\n`);
+    await waitFor(`document.body.innerText.includes('12.00 mm') && document.body.innerText.includes('20.00 mm')`, 'live-reloaded measurements in Session Log');
+    assert.equal(await evalJS(`document.querySelectorAll('[data-measurement-stale="true"]').length`), 0, 'measurements start current before move');
+
+    await selectPartInSidebar('plate');
+    await setInspectorNumber('X', 15);
+    await waitFor(`document.querySelectorAll('[data-measurement-stale="true"]').length === 1`, 'moving plate marks only plate measurement Stale');
+    // Scroll Session Log into view so screenshot clearly shows the Stale badge and untouched measurement.
+    await evalJS(`document.querySelector('[data-measurement-stale="true"]')?.scrollIntoView({ block: 'center' })`);
+    await captureScreenshot('05-stale-measurement.png');
+    await setInspectorNumber('X', 10);
+    await waitFor(`document.querySelectorAll('[data-measurement-stale="true"]').length === 0`, 'restoring plate X=10 clears Stale badge');
+    checks.push('Verified logged measurement Stale badge when referenced part moves while untouched part measurement stays current (#82)');
+
+    // ── Gate 6d (#83): Failed boolean exposes Copy Error & dev Open Boolean Wrapper, preserves inputs ──
+    await selectPartInSidebar('boss');
+    await setInspectorNumber('X', 120);
+    await waitFor(`(() => {
+      const l = Array.from(document.querySelectorAll('label')).find((x) => x.querySelector('span')?.textContent.trim() === 'X');
+      return Number(l?.querySelector('input')?.value) === 120;
+    })()`, 'moved boss to non-overlapping X=120');
+    await selectPartInSidebar('plate');
+    await clickButton({ exact: 'Intersect' });
+    await waitFor(
+      `Array.from(document.querySelectorAll('button')).some((b) => b.textContent.trim() === 'Copy Error') && Array.from(document.querySelectorAll('button')).some((b) => b.textContent.trim() === 'Open Boolean Wrapper')`,
+      'failed Intersect shows Copy Error and Open Boolean Wrapper actions in Problems',
+    );
+    const failedBoolState = await readInspector();
+    assert.equal(failedBoolState.parts.find((p) => p.name === 'plate')?.hidden, false, 'failed boolean keeps plate visible');
+    assert.equal(failedBoolState.parts.find((p) => p.name === 'boss')?.hidden, false, 'failed boolean keeps boss visible');
+
+    await clickButton({ exact: 'Copy Error' });
+    await waitFor(`window.forgeAPI.readClipboardText().then((t) => String(t).includes('Operation: intersect'))`, 'clipboard updated with boolean diagnostic report');
+    const copiedReport = await evalJS(`window.forgeAPI.readClipboardText()`);
+    assert.match(copiedReport, /Operation: intersect/);
+    assert.match(copiedReport, /Operands: plate, boss/);
+    assert.match(copiedReport, /Make sure the selected parts overlap/);
+    assert.match(copiedReport, /Boolean wrapper: .*boolean\.scad/);
+
+    const wrapperPath = await evalJS(`Array.from(document.querySelectorAll('button')).find((b) => b.textContent.trim() === 'Open Boolean Wrapper')?.title || ''`);
+    assert.ok(wrapperPath.endsWith('boolean.scad'), `Expected preserved wrapper path, got "${wrapperPath}"`);
+    const wrapperContent = await fs.readFile(wrapperPath, 'utf8');
+    assert.match(wrapperContent, /intersection\(\) \{/);
+    await clickButton({ exact: 'Open Boolean Wrapper' });
+    await captureScreenshot('06-boolean-failure-recovery.png');
+    await fs.rm(path.dirname(wrapperPath), { recursive: true, force: true }).catch(() => {});
+
+    // Move boss back to X=4 so it overlaps plate cleanly for Gate 7 Union.
+    await selectPartInSidebar('boss');
+    await setInspectorNumber('X', 4);
+    await waitFor(`(() => {
+      const l = Array.from(document.querySelectorAll('label')).find((x) => x.querySelector('span')?.textContent.trim() === 'X');
+      return Number(l?.querySelector('input')?.value) === 4;
+    })()`, 'restored boss to X=4');
+    checks.push('Verified failed boolean Copy Error clipboard report and dev Open Boolean Wrapper retention while keeping source parts visible (#83)');
 
     // ── Gate 7 (#6 & #11): Run native OpenSCAD boolean (Union) in live Electron ──
     await selectPartInSidebar('plate');

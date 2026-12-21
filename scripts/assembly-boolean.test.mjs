@@ -14,6 +14,7 @@ import {
   createAssemblyBooleanIntent,
   createBooleanError,
   createDerivedBooleanPart,
+  formatBooleanDiagnosticReport,
 } from '../src/forge3d/assembly-boolean.js';
 import { buildAssemblyProject, openAssemblyProject } from '../src/forge3d/assembly-project.js';
 import { viewportTransformToScad } from '../src/forge3d/assembly-transform.js';
@@ -275,6 +276,52 @@ test('OpenSCAD boolean adapter stages scratch STLs, cleans up on success and fai
   assert.equal(countStlTriangles(Buffer.from('solid x\nendsolid x\n')), 0);
   assert.equal(countStlTriangles(validStl), 12);
   assert.match(formatBooleanFailure(Object.assign(new Error('cancelled'), { cancelled: true }), { operation: 'union' }), /Boolean union cancelled/);
+
+  // 4. Dev failure wrapper retention (#83): keeps boolean.scad on non-cancelled failure,
+  //    still cleans on success and cancellation, and formats structured copy report.
+  const retainedDirs = [];
+  const devAdapter = createOpenScadBooleanAdapter({
+    preserveFailedWrapper: true,
+    createWorkDir: async () => {
+      const dir = await fs.mkdtemp(path.join(root, 'stage-dev-'));
+      retainedDirs.push(dir);
+      return dir;
+    },
+    renderInput: async (_scadPath, _outputPath, options) => {
+      if (options.requestId === 'ok') return { stlBuffer: validStl, stdout: '', stderr: '' };
+      const err = new Error('OpenSCAD exited with code 1.');
+      err.code = 1;
+      err.stderr = 'Current top level object is empty.\n';
+      if (options.requestId === 'cancel') err.cancelled = true;
+      throw err;
+    },
+  });
+
+  await devAdapter.run(intent, { requestId: 'ok' });
+  await assert.rejects(fs.access(retainedDirs[0]), { code: 'ENOENT' }, 'success always cleans staging dir');
+
+  let devErr;
+  await assert.rejects(devAdapter.run(intent, { requestId: 'fail' }), (err) => { devErr = err; return true; });
+  assert.equal(devErr.diagnostics.wrapperPath, path.join(retainedDirs[1], 'boolean.scad'));
+  const keptScad = await fs.readFile(devErr.diagnostics.wrapperPath, 'utf8');
+  assert.match(keptScad, /difference\(\) \{/);
+  const reportText = formatBooleanDiagnosticReport({
+    operation: 'subtract',
+    operands: [a, b],
+    message: devErr.forgeMessage,
+    diagnostics: devErr.diagnostics,
+  });
+  assert.match(reportText, /Operation: subtract/);
+  assert.match(reportText, /Operands: Arm, Peg/);
+  assert.match(reportText, /Boolean wrapper:/);
+  const wrappedError = createBooleanError({ error: devErr.forgeMessage, diagnostics: devErr.diagnostics }, 'subtract', { operands: [a, b] });
+  assert.equal(wrappedError.wrapperPath, devErr.diagnostics.wrapperPath);
+  assert.equal(wrappedError.failureRecord.copyText, reportText);
+
+  let cancelErr;
+  await assert.rejects(devAdapter.run(intent, { requestId: 'cancel' }), (err) => { cancelErr = err; return true; });
+  assert.equal(cancelErr.diagnostics.wrapperPath, null);
+  await assert.rejects(fs.access(retainedDirs[2]), { code: 'ENOENT' }, 'cancelled run cleans staging dir');
 });
 
 test('derived boolean results stay derived and round-trip cleanly through .forge3d with provenance', async (t) => {

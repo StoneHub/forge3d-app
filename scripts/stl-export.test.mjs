@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import * as THREE from 'three';
-import { exportSceneToSTL } from '../src/forge3d/exporter.js';
+import { exportAssemblyPartsToSTL, exportSceneToSTL, sanitizeExportFileName } from '../src/forge3d/exporter.js';
 import { parseSTL } from '../src/forge3d/stl-parser.js';
 import { applyAssemblyTransform, scadToViewportMatrix, createFloorAlignedTransform } from '../src/forge3d/assembly-transform.js';
 import { createAssemblyGeometryFromStlBytes } from '../src/forge3d/assembly.js';
@@ -85,4 +85,50 @@ test('mirrored exports retain outward winding without mutating source indices', 
   assert.ok(Math.abs(volume - 192) < 1e-5, `Signed volume ${volume}`);
   assert.deepEqual(Array.from(source.index.array), indices);
   near(mesh.scale.toArray(), [-2, 3, 4]);
+});
+
+test('selected-part STL export emits only chosen visible parts with transforms and excludes unselected/hidden parts (#81)', () => {
+  const partA = {
+    id: 'a',
+    name: 'Plate',
+    visible: true,
+    geometry: new THREE.BoxGeometry(10, 4, 6),
+    transform: { position: [5, 2, -3], rotation: [0, 90, 0], scale: [1, 2, 1] },
+  };
+  const partB = {
+    id: 'b',
+    name: 'Boss',
+    visible: true,
+    geometry: new THREE.BoxGeometry(20, 20, 20),
+    transform: { position: [80, 10, 0], rotation: [0, 0, 0], scale: [1, 1, 1] },
+  };
+  const hidden = {
+    id: 'c',
+    name: 'Hidden',
+    visible: false,
+    geometry: new THREE.BoxGeometry(50, 50, 50),
+    transform: { position: [0, 0, 0], rotation: [0, 0, 0], scale: [1, 1, 1] },
+  };
+
+  // Export only partA: partB (far away at X=80) must not enter the STL.
+  const onlyA = parseSTL(exportAssemblyPartsToSTL([partA]));
+  const geomA = new THREE.BufferGeometry();
+  geomA.setAttribute('position', new THREE.BufferAttribute(onlyA.vertices, 3));
+  geomA.computeBoundingBox();
+  assert.equal(onlyA.triangleCount, 12);
+  // partA local box [-5..5, -2..2, -3..3], scaled Y*2 => [-5..5, -4..4, -3..3],
+  // rotated +90 deg about Y => [-3..3, -4..4, -5..5], translated [5, 2, -3] => X:[2..8], Y:[-2..6], Z:[-8..2].
+  // Converted to Z-up (x, -z, y): X:[2..8], Y:[-2..8], Z:[-2..6].
+  near(geomA.boundingBox.min.toArray(), [2, -2, -2]);
+  near(geomA.boundingBox.max.toArray(), [8, 8, 6]);
+
+  // Multi-selection subset skips hidden parts.
+  const subset = parseSTL(exportAssemblyPartsToSTL([partA, hidden, partB]));
+  assert.equal(subset.triangleCount, 24);
+
+  // Hidden-only selection fails explicitly.
+  assert.throws(() => exportAssemblyPartsToSTL([hidden]), /No visible selected part/);
+
+  assert.equal(sanitizeExportFileName('plate:v1/final?.scad'), 'plate-v1-final-');
+  assert.equal(sanitizeExportFileName('   ', 'part'), 'part');
 });

@@ -1,6 +1,17 @@
 import { STLExporter } from 'three/examples/jsm/exporters/STLExporter.js';
 import * as THREE from 'three';
-import { viewportToScadMatrix } from './assembly-transform.js';
+import { applyAssemblyTransform, viewportToScadMatrix } from './assembly-transform.js';
+
+export function sanitizeExportFileName(name, fallback = 'part') {
+  const cleaned = String(name ?? '')
+    .replace(/\.(scad|stl|forge3dscene\.json|forge3d|json)$/i, '')
+    .replace(/[<>:"/\\|?*\x00-\x1f]+/g, '-')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .replace(/^\.+|\.+$/g, '')
+    .trim();
+  return cleaned || fallback;
+}
 
 /**
  * Serializes visible user meshes from the Y-up viewport into Z-up STL millimeters.
@@ -46,4 +57,25 @@ export function exportSceneToSTL(scene) {
   } finally {
     ownedGeometry.forEach((geometry) => geometry.dispose());
   }
+}
+
+/**
+ * Serializes a chosen subset of visible Assembly parts into a Z-up STL string,
+ * using the exact same coordinate conversion and winding rules as exportSceneToSTL.
+ * @param {Array<object>} parts
+ * @returns {string}
+ */
+export function exportAssemblyPartsToSTL(parts = []) {
+  const visibleParts = (parts || []).filter(
+    (part) => part && part.visible !== false && part.geometry?.getAttribute?.('position')?.count,
+  );
+  if (!visibleParts.length) throw new Error('No visible selected part to export.');
+
+  const group = new THREE.Group();
+  for (const part of visibleParts) {
+    const mesh = new THREE.Mesh(part.geometry);
+    applyAssemblyTransform(mesh, part.transform);
+    group.add(mesh);
+  }
+  return exportSceneToSTL(group);
 }

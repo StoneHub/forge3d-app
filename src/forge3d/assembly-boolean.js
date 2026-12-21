@@ -141,13 +141,49 @@ export function applyAssemblyBooleanResult(scene, { derivedPart, operandIds = []
   };
 }
 
-export function createBooleanError(response, operation) {
+export function formatBooleanDiagnosticReport({ operation, operands = [], message, diagnostics = null } = {}) {
+  const operandNames = (operands || [])
+    .map((operand) => operand?.name || operand?.id)
+    .filter(Boolean);
+  const lines = [
+    `Operation: ${operation || 'boolean'}`,
+    ...(operandNames.length > 0 ? [`Operands: ${operandNames.join(', ')}`] : []),
+    `Error: ${message || `Boolean ${operation || ''} failed.`.trim()}`,
+  ];
+  if (Number.isInteger(diagnostics?.exitCode)) {
+    lines.push(`Exit code: ${diagnostics.exitCode}`);
+  }
+  if (diagnostics?.stderr && String(diagnostics.stderr).trim() && String(diagnostics.stderr).trim() !== String(message || '').trim()) {
+    lines.push('', 'OpenSCAD stderr:', String(diagnostics.stderr).trim());
+  }
+  if (diagnostics?.stdout && String(diagnostics.stdout).trim()) {
+    lines.push('', 'OpenSCAD stdout:', String(diagnostics.stdout).trim());
+  }
+  if (typeof diagnostics?.wrapperPath === 'string' && diagnostics.wrapperPath.trim()) {
+    lines.push('', `Boolean wrapper: ${diagnostics.wrapperPath.trim()}`);
+  }
+  return lines.join('\n');
+}
+
+export function createBooleanError(response, operation, { operands = [] } = {}) {
   const message = typeof response?.error === 'string' && response.error.trim()
     ? response.error.trim()
     : `Boolean ${operation} failed.`;
+  const diagnostics = response?.diagnostics || null;
+  const wrapperPath = typeof diagnostics?.wrapperPath === 'string' && diagnostics.wrapperPath.trim()
+    ? diagnostics.wrapperPath.trim()
+    : null;
   const error = new Error(message);
-  error.diagnostics = response?.diagnostics || null;
-  error.warnings = Array.isArray(response?.diagnostics?.warnings) ? response.diagnostics.warnings : [];
-  error.cancelled = Boolean(response?.diagnostics?.cancelled);
+  error.diagnostics = diagnostics;
+  error.warnings = Array.isArray(diagnostics?.warnings) ? diagnostics.warnings : [];
+  error.cancelled = Boolean(diagnostics?.cancelled);
+  error.wrapperPath = wrapperPath;
+  error.failureRecord = {
+    operation,
+    operands: (operands || []).map((operand) => operand?.name || operand?.id).filter(Boolean),
+    message,
+    wrapperPath,
+    copyText: formatBooleanDiagnosticReport({ operation, operands, message, diagnostics }),
+  };
   return error;
 }

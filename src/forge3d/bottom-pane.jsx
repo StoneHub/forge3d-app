@@ -1,3 +1,4 @@
+import { useState } from 'react';
 import {
   OFFICIAL_OPENSCAD_DOWNLOAD_URL,
   OFFICIAL_OPENSCAD_SUPPORT_URL,
@@ -44,17 +45,27 @@ export default function BottomPane({
   allErrors,
   allWarnings,
   askAI,
+  booleanFailure = null,
   colors,
   collapsed = false,
   jumpToLine,
   lspStatus = null,
   onActiveTabChange,
+  onCopyBooleanError,
+  onOpenBooleanWrapper,
   result,
   statusMessage,
 }) {
+  const [copiedBooleanError, setCopiedBooleanError] = useState(false);
   const showOpenScadSupport = shouldShowOpenScadSupport(allErrors);
   const openExternal = (url) => {
     window.forgeAPI?.openExternalUrl?.(url);
+  };
+  const handleCopyBooleanErrorClick = () => {
+    if (!booleanFailure?.copyText) return;
+    onCopyBooleanError?.(booleanFailure);
+    setCopiedBooleanError(true);
+    window.setTimeout(() => setCopiedBooleanError(false), 1800);
   };
 
   const panelStyle = (visible, extra = {}) => ({
@@ -168,6 +179,32 @@ export default function BottomPane({
                       OpenSCAD community
                     </button>
                   </div>
+                </div>
+              </div>
+            )}
+            {booleanFailure && allErrors.length > 0 && (
+              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '8px', flexWrap: 'wrap', padding: '7px 9px', marginBottom: '8px', borderRadius: '8px', border: `1px solid ${colors.error}44`, background: `${colors.error}10` }}>
+                <span style={{ color: colors.textSoft, fontSize: '11px', fontWeight: 700 }}>
+                  Boolean {booleanFailure.operation || 'operation'} failed
+                </span>
+                <div style={{ display: 'flex', alignItems: 'center', gap: '6px', flexWrap: 'wrap' }}>
+                  <button
+                    type="button"
+                    onClick={handleCopyBooleanErrorClick}
+                    style={{ background: colors.bgDarker, border: `1px solid ${colors.border}`, borderRadius: '6px', color: colors.textSoft, cursor: 'pointer', padding: '4px 9px', fontSize: '10px', fontWeight: 700 }}
+                  >
+                    {copiedBooleanError ? 'Copied Error' : 'Copy Error'}
+                  </button>
+                  {booleanFailure.wrapperPath && (
+                    <button
+                      type="button"
+                      title={booleanFailure.wrapperPath}
+                      onClick={() => onOpenBooleanWrapper?.(booleanFailure.wrapperPath)}
+                      style={{ background: `${colors.accent}18`, border: `1px solid ${colors.accent}66`, borderRadius: '6px', color: colors.accent, cursor: 'pointer', padding: '4px 9px', fontSize: '10px', fontWeight: 700 }}
+                    >
+                      Open Boolean Wrapper
+                    </button>
+                  )}
                 </div>
               </div>
             )}

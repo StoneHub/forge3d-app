@@ -174,6 +174,7 @@ export function createOpenScadBooleanAdapter({
   renderInput,
   createWorkDir,
   writeStl = viewportPositionsToStl,
+  preserveFailedWrapper = false,
 }) {
   return {
     id: 'openscad',
@@ -218,6 +219,10 @@ export function createOpenScadBooleanAdapter({
         operands: validatedOperands,
         operandFiles,
       }
+      const keepOnFailure = Boolean(options.preserveFailedWrapper ?? preserveFailedWrapper)
+      let succeeded = false
+      let scadWritten = false
+      let keptWrapper = false
 
       try {
         await Promise.all(validatedOperands.map((operand, index) => (
@@ -230,6 +235,7 @@ export function createOpenScadBooleanAdapter({
           operandFiles,
         })
         await fs.writeFile(scadPath, scad, 'utf8')
+        scadWritten = true
 
         const rendered = await renderInput(scadPath, outputPath, {
           ...options,
@@ -252,6 +258,7 @@ export function createOpenScadBooleanAdapter({
           throw emptyError
         }
 
+        succeeded = true
         return {
           ok: true,
           engine: 'openscad',
@@ -277,6 +284,7 @@ export function createOpenScadBooleanAdapter({
         const stdout = rewriteBooleanDiagnosticText(error?.stdout, diagnosticContext)
         const stderr = rewriteBooleanDiagnosticText(error?.stderr, diagnosticContext)
         const warnings = extractOpenScadWarnings(stderr)
+        keptWrapper = Boolean(keepOnFailure && scadWritten && !error?.cancelled)
         error.forgeMessage = formatBooleanFailure(error, diagnosticContext)
         error.diagnostics = {
           stdout,
@@ -287,10 +295,13 @@ export function createOpenScadBooleanAdapter({
           elapsedMs: Date.now() - startedAt,
           cancelled: Boolean(error?.cancelled),
           timedOut: Boolean(error?.timedOut),
+          wrapperPath: keptWrapper ? scadPath : null,
         }
         throw error
       } finally {
-        await fs.rm(workDir, { recursive: true, force: true }).catch(() => {})
+        if (succeeded || !keptWrapper) {
+          await fs.rm(workDir, { recursive: true, force: true }).catch(() => {})
+        }
       }
     },
   }
