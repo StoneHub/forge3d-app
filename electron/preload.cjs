@@ -1,4 +1,4 @@
-const { contextBridge, ipcRenderer, clipboard } = require('electron')
+const { contextBridge, ipcRenderer } = require('electron')
 
 contextBridge.exposeInMainWorld('forgeAPI', {
   // Narrow model bridge; main installs these handlers only for a transient
@@ -30,6 +30,7 @@ contextBridge.exposeInMainWorld('forgeAPI', {
   saveAssemblyProject: (payload) => ipcRenderer.invoke('assembly:saveProject', payload),
   runAssemblyBoolean: (payload) => ipcRenderer.invoke('assembly:runBoolean', payload),
   cancelAssemblyBoolean: (requestId) => ipcRenderer.invoke('assembly:cancelBoolean', { requestId }),
+  openBooleanWrapper: (wrapperPath) => ipcRenderer.invoke('assembly:openBooleanWrapper', { wrapperPath }),
   buildAssemblyPart: (payload) => ipcRenderer.invoke('assembly:buildPart', payload),
   checkAssemblyPartStatuses: (payload) => ipcRenderer.invoke('assembly:checkStatuses', payload),
   locateAssemblyPartSource: (payload) => ipcRenderer.invoke('assembly:locateSource', payload),
@@ -123,9 +124,9 @@ contextBridge.exposeInMainWorld('forgeAPI', {
   // System helpers
   openExternalUrl: (url) => ipcRenderer.invoke('system:openExternal', url),
 
-  // Clipboard helpers
-  readClipboardText: () => clipboard.readText(),
-  writeClipboardText: (text) => clipboard.writeText(text || ''),
+  // Clipboard helpers (via main-process IPC so sandboxed preloads work in Electron 33)
+  readClipboardText: () => ipcRenderer.invoke('clipboard:readText'),
+  writeClipboardText: (text) => ipcRenderer.invoke('clipboard:writeText', text || ''),
 
   // File sync events
   onFileChanged: (cb) => {
