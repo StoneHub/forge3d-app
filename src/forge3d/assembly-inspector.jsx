@@ -172,6 +172,7 @@ export default function AssemblyInspector({
   onRefreshCurrentRender,
   onResetParam,
   onRotationChange,
+  onScaleChange,
   onToggleSnap,
   onUpdatePartParams,
   onUpdatePartProfile,
@@ -194,6 +195,7 @@ export default function AssemblyInspector({
 
   const position = part.transform?.position || [0, 0, 0];
   const rotation = part.transform?.rotation || [0, 0, 0];
+  const scale = part.transform?.scale || [1, 1, 1];
   const partLocked = part.locked === true;
   const measurementPoints = measurement?.points || [];
   const measurementHistory = measurement?.history || [];
@@ -422,6 +424,14 @@ export default function AssemblyInspector({
           <NumberField colors={colors} disabled={partLocked} label="Rot Y" onChange={(value) => onRotationChange(1, value)} step={snap.rotateStepDeg || 15} value={rotation[1]} />
           <NumberField colors={colors} disabled={partLocked} label="Rot Z" onChange={(value) => onRotationChange(2, value)} step={snap.rotateStepDeg || 15} value={rotation[2]} />
         </div>
+
+        {onScaleChange && (
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, minmax(0, 1fr))', gap: '8px' }}>
+            <NumberField colors={colors} disabled={partLocked} label="Scale X" onChange={(value) => onScaleChange(0, value)} step={0.1} value={scale[0]} />
+            <NumberField colors={colors} disabled={partLocked} label="Scale Y" onChange={(value) => onScaleChange(1, value)} step={0.1} value={scale[1]} />
+            <NumberField colors={colors} disabled={partLocked} label="Scale Z" onChange={(value) => onScaleChange(2, value)} step={0.1} value={scale[2]} />
+          </div>
+        )}
 
         <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '8px' }}>
           <PanelButton colors={colors} disabled={partLocked} label="Drop to Floor" onClick={onDropToFloor} />

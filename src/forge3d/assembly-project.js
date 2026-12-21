@@ -277,7 +277,7 @@ export function openAssemblyProject({ doc, meshes = {}, partStatuses = {} }) {
     scene: {
       parts,
       unbuiltParts,
-      selectedPartId: parts[0]?.id || null,
+      selectedPartId: parts.find((part) => part.visible !== false)?.id || parts[0]?.id || null,
       snap: {
         enabled: doc?.snap?.enabled !== false,
         translateStepMm: Number(doc?.snap?.translateStepMm) > 0 ? Number(doc.snap.translateStepMm) : 1,

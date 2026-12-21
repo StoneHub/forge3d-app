@@ -315,7 +315,7 @@ export default function AssemblySidebar({
                       Locate…
                     </button>
                   )}
-                  {(part.status === 'stale' || part.status === 'failed') && !part.locked && onRebuildPart && (
+                  {(part.status === 'stale' || part.status === 'failed') && !part.locked && !part.source?.frozen && part.source?.kind !== 'derived' && part.source?.kind !== 'hole' && onRebuildPart && (
                     <button
                       disabled={rebuilding}
                       onClick={() => onRebuildPart(part.id)}
