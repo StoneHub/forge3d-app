@@ -60,7 +60,7 @@ function harness({ assemblyScene = { parts: [] }, assemblyScenePath = null, forg
   };
   vm.runInNewContext(
     callback('handleSaveAssemblyScene', 'handleOpenAssemblyScene')
-      + callback('handleOpenAssemblyScene', 'terminateBooleanWorker')
+      + callback('handleOpenAssemblyScene', 'cancelActiveBoolean')
       + ';globalThis.save = handleSaveAssemblyScene; globalThis.open = handleOpenAssemblyScene;', env,
   );
   return { env, state };

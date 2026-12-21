@@ -1,6 +1,6 @@
-import * as THREE from 'three';
 import { createAssemblyGeometryFromStlBytes, createAssemblyPart } from './assembly.js';
-import { normalizeTransform } from './assembly-transform.js';
+import { scadTransformToViewport, viewportTransformToScad } from './assembly-transform.js';
+export { scadTransformToViewport, viewportTransformToScad };
 
 // The .forge3d Assembly Project format (docs/adr/0001-assembly-project-file.md).
 // The file never holds a mesh. Placement is stored in OpenSCAD's Z-up frame,
@@ -11,42 +11,6 @@ import { normalizeTransform } from './assembly-transform.js';
 export const PROJECT_FORMAT = 'forge3d.assembly';
 export const PROJECT_VERSION = 2;
 export const PROJECT_GUIDE_URL = 'https://github.com/StoneHub/forge3d-app/blob/main/docs/forge3d-file-format.md';
-
-const SCAD_TO_VIEWPORT = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(1, 0, 0), -Math.PI / 2);
-const VIEWPORT_TO_SCAD = SCAD_TO_VIEWPORT.clone().invert();
-
-// Trim float noise so a saved file diffs cleanly (90, not 89.99999999999999).
-function tidy(value) {
-  const rounded = Math.round(value * 1e6) / 1e6;
-  return Object.is(rounded, -0) ? 0 : rounded;
-}
-
-function changeFrame({ position, rotation, scale }, frame, fromOrder, toOrder) {
-  const inverse = frame.clone().invert();
-  const nextPosition = new THREE.Vector3(...position).applyQuaternion(frame);
-  const quaternion = new THREE.Quaternion().setFromEuler(
-    new THREE.Euler(...rotation.map(THREE.MathUtils.degToRad), fromOrder),
-  );
-  // Conjugating by the frame rotation expresses the same rotation in the other frame.
-  const nextQuaternion = frame.clone().multiply(quaternion).multiply(inverse);
-  const euler = new THREE.Euler().setFromQuaternion(nextQuaternion, toOrder);
-  // A frame change by a quarter turn about X swaps the Y and Z scale axes.
-  return {
-    position: nextPosition.toArray().map(tidy),
-    rotation: [euler.x, euler.y, euler.z].map((value) => tidy(THREE.MathUtils.radToDeg(value))),
-    scale: [scale[0], scale[2], scale[1]].map(tidy),
-  };
-}
-
-// OpenSCAD rotate([x,y,z]) rotates about X, then Y, then Z: Rz·Ry·Rx, which is
-// Three.js Euler order 'ZYX'.
-export function viewportTransformToScad(transform) {
-  return changeFrame(normalizeTransform(transform), VIEWPORT_TO_SCAD, 'XYZ', 'ZYX');
-}
-
-export function scadTransformToViewport(transform) {
-  return changeFrame(normalizeTransform(transform), SCAD_TO_VIEWPORT, 'ZYX', 'XYZ');
-}
 
 // Map the app's part sources to the file's source kinds. Anything whose
 // inputs were never recorded is marked `frozen`: it reopens from its cached
