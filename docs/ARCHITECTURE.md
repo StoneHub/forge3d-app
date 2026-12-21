@@ -1,29 +1,37 @@
 # Forge3D Technical Architecture
-_Updated for v3.0 — Electron-native with IPC rendering_
+_Updated for v3.2 — Electron-native Design, Assembly Project V1, and PrusaSlicer IPC_
 
 ## Module Map
 
 ```
 Forge3D.jsx (state machine)
   │
-  ├── mode: 'design' ──→ CodeEditor + Electron IPC + Viewport + Optional LSP
+  ├── mode: 'design' ───→ CodeEditor + Electron IPC + Viewport + Optional LSP
   │                        │
   │                        ├── forgeAPI.renderOpenSCAD(code) → IPC → Main Process
-  │                        │      └── child_process.execFile("openscad.com", ["-o", "out.stl"])
-  │                        │            → returns STL binary via IPC
+  │                        │      └── openscad / openscad.com -d <depfile> -o out.stl
+  │                        │            → returns STL binary + dependency list via IPC
+  │                        │
+  │                        ├── use-slicer.js + slice-panel.jsx → electron/slicer-prusa.mjs
+  │                        │      └── installed PrusaSlicer CLI → layer toolpaths on bed
   │                        │
   │                        └── lsp-client.js → external openscad-language-server (stdio, optional)
   │                               → diagnostics posted to Problems tab
   │
-  ├── mode: 'print' ───→ PrintSettings + PrintBed + Viewport (bed cam)
-  │   (planned)            │
-  │                        └── slicer.js (Electron only)
-  │                              └── child_process.exec(prusa-slicer-console.exe ...)
+  ├── mode: 'assembly' ─→ AssemblySidebar + AssemblyInspector + Viewport (Y-up scene)
+  │                        │
+  │                        ├── assembly-project.js ↔ electron/assembly-project-io.mjs
+  │                        │      └── version 2 .forge3d sidecar, relative paths, hashes, .forge3d-cache/
+  │                        │
+  │                        ├── assembly-refresh.js → source-aware refresh/rebuild + lock/last-good guards
+  │                        │
+  │                        └── assembly-boolean.js ↔ electron/assembly-boolean-openscad.mjs
+  │                               └── native OpenSCAD boolean adapter (union, subtract, intersect, holes)
   │
   ├── renderer.js ──────→ Three.js viewport with:
-  │                        ├── Orbit/pan/zoom controls
+  │                        ├── Orbit/pan/zoom controls + assembly transform gizmos
   │                        ├── Grid, axes, wireframe overlays
-  │                        └── Dimension brackets (CAD-style measurements)
+  │                        └── Dimension brackets + point-to-point measurements
   │
   ├── param-parser.js ──→ Parse // @param annotations + auto-detect variables
   │                        → Render sliders/inputs in Params tab
@@ -32,7 +40,7 @@ Forge3D.jsx (state machine)
   │
   ├── workspace.js ─────→ localStorage persistence + file I/O via IPC
   │
-  └── exporter.js ──────→ THREE.Scene → STL serialization + native save dialog
+  └── exporter.js ──────→ THREE.Scene → Z-up STL serialization + native save dialog
 ```
 
 ## Native OpenSCAD Rendering (Electron IPC)
@@ -239,8 +247,8 @@ sliceResult: { gcodePath, time, filament, layers } | null
 
 ### Shared State (persists across mode switch)
 ```javascript
-mode: 'design' | 'print'       // currently always 'design'
+mode: 'design' | 'assembly'
 theme: 'dark' | 'light'
-currentTab: 'examples' | 'params' | 'workspace'
-bottomTab: 'console' | 'problems'
+sidebarTab: 'start' | 'workspace' | 'params' | 'assembly'
+activeTab: 'console' | 'errors'
 ```

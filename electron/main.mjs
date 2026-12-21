@@ -40,8 +40,12 @@ const mcpSessionRoot = isMcpSession ? fsSync.mkdtempSync(path.join(os.tmpdir(), 
 const screenshotSessionRoot = !isMcpSession && isReleaseScreenshot
   ? (process.env.FORGE3D_SCREENSHOT_USER_DATA || fsSync.mkdtempSync(path.join(os.tmpdir(), 'forge3d-screenshot-')))
   : null
+const headlessSessionRoot = !isMcpSession && !isReleaseScreenshot && (isHeadlessWindow || Boolean(process.env.FORGE3D_USER_DATA))
+  ? (process.env.FORGE3D_USER_DATA || fsSync.mkdtempSync(path.join(os.tmpdir(), 'forge3d-headless-')))
+  : null
 if (isMcpSession) app.setPath('userData', path.join(mcpSessionRoot, 'profile'))
 else if (screenshotSessionRoot) app.setPath('userData', path.join(screenshotSessionRoot, 'profile'))
+else if (headlessSessionRoot) app.setPath('userData', path.join(headlessSessionRoot, 'profile'))
 if (isDev && !isMcpSession) await import('@dev-feedback/electron/register')
 let mcpNativeRender = null
 let mcpShuttingDown = false
@@ -112,7 +116,7 @@ function shouldForceStartupPreviewGeneration() {
 }
 
 async function maybeGenerateStartPreviewsOnStartup() {
-  if (!isDev || isMcpSession) return
+  if (!isDev || isMcpSession || isHeadlessWindow) return
   if (shouldSkipStartupPreviewGeneration()) {
     console.log('[StartPreviews] Skipping startup preview generation')
     return
@@ -536,7 +540,11 @@ function createWindow() {
   win.setMenuBarVisibility(false)
   setWindowZoomFactor(win, initialZoom, { persist: false, notify: false })
 
-  const useDevServer = isDev && !isReleaseScreenshotMode() && !isMcpSession
+  const useDevServer = isDev
+    && !isReleaseScreenshotMode()
+    && !isMcpSession
+    && process.env.FORGE3D_USE_DIST !== '1'
+    && !(isHeadlessWindow && process.env.FORGE3D_DEV_SERVER !== '1')
   const packagedEntryPath = path.join(__dirname, '..', 'dist', 'index.html')
   const rendererEntryUrl = useDevServer
     ? 'http://localhost:5173'
@@ -1772,7 +1780,7 @@ app.on('window-all-closed', () => {
   dependencyWatcher.close()
   assemblyProjectWatcher.close()
   assemblySourcesWatcher.close()
-  if (process.platform !== 'darwin' || isMcpSession || isReleaseScreenshotMode()) app.quit()
+  if (process.platform !== 'darwin' || isMcpSession || isReleaseScreenshotMode() || isHeadlessWindow) app.quit()
 })
 
 app.on('will-quit', () => {
@@ -1797,6 +1805,6 @@ app.on('before-quit', () => {
 })
 
 app.on('activate', () => {
-  if (isMcpSession || mcpShuttingDown || isReleaseScreenshotMode()) return
+  if (isMcpSession || mcpShuttingDown || isReleaseScreenshotMode() || isHeadlessWindow) return
   if (BrowserWindow.getAllWindows().length === 0) createWindow()
 })
