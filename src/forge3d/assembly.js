@@ -67,17 +67,39 @@ export function createAssemblyPart({
   visible = true,
   locked = false,
   metadata = {},
+  build = null,
+  status = 'current',
+  statusDetail = null,
 }) {
   const nextGeometry = cloneAssemblyGeometry(geometry);
   return {
     id: id || makePartId(),
     name: name || 'Part',
-    source: source || { kind: 'stl-file', filePath: null },
+    source: source ? clonePartSource(source) : { kind: 'stl-file', filePath: null },
     geometry: nextGeometry,
     transform: normalizeTransform(transform),
     visible,
     locked,
-    metadata,
+    metadata: metadata ? { ...metadata } : {},
+    ...(build ? { build: clonePartBuild(build) } : {}),
+    status: status || 'current',
+    statusDetail: statusDetail || null,
+  };
+}
+
+function clonePartSource(source) {
+  const next = { ...source };
+  if (source?.params && typeof source.params === 'object' && !Array.isArray(source.params)) {
+    next.params = { ...source.params };
+  }
+  return next;
+}
+
+function clonePartBuild(build) {
+  if (!build || typeof build !== 'object') return null;
+  return {
+    ...build,
+    ...(build.sources && typeof build.sources === 'object' ? { sources: { ...build.sources } } : {}),
   };
 }
 
@@ -86,7 +108,7 @@ export function duplicateAssemblyPart(part) {
   const offset = Math.max(size?.x || 0, 8);
   return createAssemblyPart({
     name: `${part.name} Copy`,
-    source: { ...part.source },
+    source: clonePartSource(part.source),
     geometry: part.geometry,
     transform: {
       position: [
@@ -100,6 +122,9 @@ export function duplicateAssemblyPart(part) {
     visible: part.visible,
     locked: part.locked,
     metadata: { ...part.metadata },
+    build: part.build ? clonePartBuild(part.build) : null,
+    status: part.status || 'current',
+    statusDetail: part.statusDetail || null,
   });
 }
 
@@ -156,21 +181,48 @@ export function serializeAssemblyScene(assemblyScene = {}) {
   };
 }
 
+export function validateLegacyAssemblyScene(payload) {
+  if (!payload || typeof payload !== 'object' || Array.isArray(payload)) {
+    return 'The scene file is not a JSON object.';
+  }
+  if (payload.version !== 1) {
+    return `Unsupported legacy scene version ${JSON.stringify(payload.version)}; expected version 1.`;
+  }
+  if (!Array.isArray(payload.parts)) {
+    return 'Legacy scene "parts" must be an array.';
+  }
+  for (const [index, part] of payload.parts.entries()) {
+    if (!part || typeof part !== 'object' || Array.isArray(part)) {
+      return `Legacy scene part ${index + 1} is malformed.`;
+    }
+    const position = part.geometry?.position;
+    const normal = part.geometry?.normal;
+    if (!Array.isArray(position) || !Array.isArray(normal) || position.length !== normal.length || position.length % 3 !== 0) {
+      return `Legacy scene part "${part.name || part.id || index + 1}" has invalid geometry arrays.`;
+    }
+    if (position.some((value) => typeof value !== 'number' || !Number.isFinite(value))
+      || normal.some((value) => typeof value !== 'number' || !Number.isFinite(value))) {
+      return `Legacy scene part "${part.name || part.id || index + 1}" has non-finite geometry values.`;
+    }
+  }
+  return null;
+}
+
 export function deserializeAssemblyScene(payload) {
-  const parts = Array.isArray(payload?.parts)
-    ? payload.parts
-        .filter((part) => Array.isArray(part?.geometry?.position) && Array.isArray(part?.geometry?.normal))
-        .map((part) => createAssemblyPart({
-          id: part.id,
-          name: part.name,
-          source: part.source,
-          transform: part.transform,
-          visible: part.visible !== false,
-          locked: part.locked === true,
-          metadata: part.metadata || {},
-          geometry: createAssemblyGeometryFromPayload(part.geometry),
-        }))
-    : [];
+  const validationError = validateLegacyAssemblyScene(payload);
+  if (validationError) {
+    throw new Error(validationError);
+  }
+  const parts = payload.parts.map((part) => createAssemblyPart({
+    id: part.id,
+    name: part.name,
+    source: part.source,
+    transform: part.transform,
+    visible: part.visible !== false,
+    locked: part.locked === true,
+    metadata: part.metadata || {},
+    geometry: createAssemblyGeometryFromPayload(part.geometry),
+  }));
 
   return {
     parts,

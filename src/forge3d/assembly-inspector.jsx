@@ -1,3 +1,4 @@
+import { useState } from 'react';
 import ParamsSidebar from './params-sidebar.jsx';
 
 function NumberField({ colors, disabled = false, label, value, onChange, step = 1 }) {
@@ -102,6 +103,51 @@ function formatMeasurementPoint(point) {
   return `${position[0].toFixed(1)}, ${position[1].toFixed(1)}, ${position[2].toFixed(1)} mm`;
 }
 
+function parseParamInputValue(raw) {
+  const trimmed = String(raw ?? '').trim();
+  if (trimmed === 'true') return true;
+  if (trimmed === 'false') return false;
+  if (trimmed !== '' && Number.isFinite(Number(trimmed))) return Number(trimmed);
+  if (trimmed.startsWith('[') && trimmed.endsWith(']')) {
+    try {
+      const parsed = JSON.parse(trimmed);
+      if (Array.isArray(parsed)) return parsed;
+    } catch (_) {}
+  }
+  return trimmed;
+}
+
+function formatParamValue(value) {
+  if (Array.isArray(value)) return JSON.stringify(value);
+  return String(value ?? '');
+}
+
+function PartStatusPill({ colors, rebuilding, status }) {
+  const effective = rebuilding ? 'building' : (status || 'current');
+  const styleMap = {
+    current: { label: 'Current', color: colors.textMuted, bg: `${colors.border}55` },
+    stale: { label: 'Stale', color: colors.warn, bg: `${colors.warn}18` },
+    missing: { label: 'Missing', color: colors.error, bg: `${colors.error}18` },
+    failed: { label: 'Failed', color: colors.error, bg: `${colors.error}18` },
+    building: { label: 'Building…', color: colors.accent, bg: `${colors.accent}18` },
+  };
+  const pill = styleMap[effective] || styleMap.current;
+  return (
+    <span style={{
+      fontSize: '10px',
+      fontWeight: 800,
+      textTransform: 'uppercase',
+      letterSpacing: '0.4px',
+      color: pill.color,
+      background: pill.bg,
+      borderRadius: '999px',
+      padding: '2px 8px',
+    }}>
+      {pill.label}
+    </span>
+  );
+}
+
 export default function AssemblyInspector({
   booleanBusy = false,
   booleanBusyLabel = 'Working...',
@@ -119,17 +165,25 @@ export default function AssemblyInspector({
   onCenterSelected,
   onClearMeasurementHistory,
   onDropToFloor,
+  onLocatePart,
   onMeasurementPrimaryAction,
   onParamChange,
+  onRebuildPart,
   onRefreshCurrentRender,
   onResetParam,
   onRotationChange,
   onToggleSnap,
+  onUpdatePartParams,
+  onUpdatePartProfile,
   onPositionChange,
   parsedParams,
   part,
+  rebuildingPart = false,
   snap,
 }) {
+  const [newParamName, setNewParamName] = useState('');
+  const [newParamValue, setNewParamValue] = useState('');
+
   if (!part) {
     return (
       <div style={{ height: '100%', background: colors.bgDarker, display: 'flex', alignItems: 'center', justifyContent: 'center', padding: '24px', color: colors.textMuted, fontSize: '13px', textAlign: 'center', lineHeight: 1.6 }}>
@@ -150,16 +204,43 @@ export default function AssemblyInspector({
       ? `${measurementHistory[0].distance.toFixed(2)} mm`
       : 'No logged measurement yet';
   const sourceLabel = part.source?.kind === 'active-render'
-    ? 'Current design render snapshot'
+    ? (part.source?.filePath || 'Current design render snapshot')
     : part.source?.filePath || part.source?.kind || 'Imported mesh';
+  const isFileBacked = part.source?.kind === 'scad-file'
+    || part.source?.kind === 'stl-file'
+    || (part.source?.kind === 'active-render' && Boolean(part.source?.filePath));
+  const supportsScadOptions = part.source?.kind === 'scad-file'
+    || part.source?.kind === 'active-render'
+    || part.source?.kind === 'mcp-openscad';
+  const canRebuildFromSource = !part.source?.frozen && (
+    isFileBacked
+    || (part.source?.kind === 'active-render' && typeof part.source?.code === 'string')
+    || (part.source?.kind === 'mcp-openscad' && typeof part.source?.code === 'string')
+  );
+  const partParams = part.source?.params || {};
+  const partParamEntries = Object.entries(partParams);
+
+  const handleAddPartParam = () => {
+    const key = newParamName.trim();
+    if (!/^[A-Za-z_$][A-Za-z0-9_$]*$/.test(key) || !onUpdatePartParams) return;
+    onUpdatePartParams(part.id, { ...partParams, [key]: parseParamInputValue(newParamValue) });
+    setNewParamName('');
+    setNewParamValue('');
+  };
 
   return (
     <div style={{ height: '100%', background: colors.bgDarker, overflow: 'auto', padding: '14px', display: 'flex', flexDirection: 'column', gap: '14px' }}>
       <div style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
         <div title={sourceLabel} style={{ fontSize: '18px', color: colors.textSoft, fontWeight: 800, lineHeight: 1.3, overflowWrap: 'anywhere' }}>{part.name}</div>
-        <div style={{ fontSize: '11px', color: colors.textMuted, display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
+        <div style={{ fontSize: '11px', color: colors.textMuted, display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+          <PartStatusPill colors={colors} rebuilding={rebuildingPart} status={part.status} />
           {partLocked && <span style={{ color: colors.warn, fontWeight: 800 }}>Locked</span>}
         </div>
+        {part.statusDetail && part.status !== 'current' && (
+          <div style={{ fontSize: '11px', color: part.status === 'failed' || part.status === 'missing' ? colors.error : colors.warn, overflowWrap: 'anywhere' }}>
+            {part.statusDetail}
+          </div>
+        )}
       </div>
 
       {part.metadata?.scad && (
@@ -167,6 +248,158 @@ export default function AssemblyInspector({
           <summary style={{ cursor: 'pointer' }}>OpenSCAD cutter</summary>
           <textarea aria-label="Saved OpenSCAD cutter" readOnly value={part.metadata.scad} style={{ width: '100%', height: '160px', boxSizing: 'border-box', marginTop: '8px', background: colors.bgDarker, color: colors.textSoft, border: `1px solid ${colors.border}`, fontFamily: 'monospace', fontSize: '11px' }} />
         </details>
+      )}
+
+      {(canRebuildFromSource || isFileBacked) && (
+        <div style={{ border: `1px solid ${colors.border}`, borderRadius: '12px', padding: '12px', display: 'flex', flexDirection: 'column', gap: '10px' }}>
+          <span style={{ fontSize: '12px', fontWeight: 800, color: colors.textSoft }}>Source</span>
+          <div style={{ fontSize: '11px', color: colors.textMuted, overflowWrap: 'anywhere' }}>{sourceLabel}</div>
+          <div style={{ display: 'grid', gridTemplateColumns: isFileBacked && onLocatePart ? '1fr 1fr' : '1fr', gap: '8px' }}>
+            {canRebuildFromSource && onRebuildPart && (
+              <PanelButton
+                colors={colors}
+                disabled={partLocked || rebuildingPart}
+                emphasis="accent"
+                label={rebuildingPart ? 'Building…' : 'Rebuild Part'}
+                onClick={() => onRebuildPart(part.id)}
+              />
+            )}
+            {isFileBacked && onLocatePart && (
+              <PanelButton
+                colors={colors}
+                disabled={partLocked}
+                emphasis={part.status === 'missing' ? 'accent' : 'default'}
+                label="Locate…"
+                onClick={() => onLocatePart(part.id)}
+              />
+            )}
+          </div>
+          {supportsScadOptions && onUpdatePartProfile && (
+            <label style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '8px', fontSize: '11px', color: colors.textMuted, fontWeight: 700 }}>
+              <span>Profile</span>
+              <select
+                disabled={partLocked}
+                value={part.source?.profile || 'final'}
+                onChange={(event) => onUpdatePartProfile(part.id, event.target.value)}
+                style={{
+                  borderRadius: '8px',
+                  border: `1px solid ${colors.border}`,
+                  background: colors.bgDarker,
+                  color: colors.textSoft,
+                  padding: '5px 8px',
+                  fontSize: '11px',
+                  fontWeight: 700,
+                }}
+              >
+                <option value="final">Final</option>
+                <option value="quick">Quick</option>
+              </select>
+            </label>
+          )}
+          {supportsScadOptions && onUpdatePartParams && (
+            <div style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
+              <span style={{ fontSize: '10px', color: colors.textMuted, fontWeight: 800, textTransform: 'uppercase', letterSpacing: '0.4px' }}>
+                Parameters (-D)
+              </span>
+              {partParamEntries.map(([key, value]) => (
+                <div key={key} style={{ display: 'grid', gridTemplateColumns: 'minmax(0, 1fr) minmax(0, 1fr) auto', gap: '6px', alignItems: 'center' }}>
+                  <span style={{ fontSize: '11px', color: colors.textSoft, fontWeight: 700, overflowWrap: 'anywhere' }}>{key}</span>
+                  <input
+                    disabled={partLocked}
+                    defaultValue={formatParamValue(value)}
+                    key={`${part.id}-${key}-${formatParamValue(value)}`}
+                    onBlur={(event) => {
+                      const nextValue = parseParamInputValue(event.target.value);
+                      if (formatParamValue(nextValue) !== formatParamValue(value)) {
+                        onUpdatePartParams(part.id, { ...partParams, [key]: nextValue });
+                      }
+                    }}
+                    style={{
+                      width: '100%',
+                      borderRadius: '6px',
+                      border: `1px solid ${colors.border}`,
+                      background: colors.bgDarker,
+                      color: colors.textSoft,
+                      padding: '4px 6px',
+                      fontSize: '11px',
+                      boxSizing: 'border-box',
+                    }}
+                  />
+                  <button
+                    disabled={partLocked}
+                    onClick={() => {
+                      const next = { ...partParams };
+                      delete next[key];
+                      onUpdatePartParams(part.id, next);
+                    }}
+                    title={`Remove ${key}`}
+                    style={{
+                      borderRadius: '6px',
+                      border: `1px solid ${colors.border}`,
+                      background: colors.bgPanel,
+                      color: colors.textMuted,
+                      cursor: partLocked ? 'not-allowed' : 'pointer',
+                      padding: '4px 7px',
+                      fontSize: '11px',
+                    }}
+                  >
+                    ×
+                  </button>
+                </div>
+              ))}
+              {!partLocked && (
+                <div style={{ display: 'grid', gridTemplateColumns: 'minmax(0, 1fr) minmax(0, 1fr) auto', gap: '6px' }}>
+                  <input
+                    placeholder="name"
+                    value={newParamName}
+                    onChange={(event) => setNewParamName(event.target.value)}
+                    style={{
+                      width: '100%',
+                      borderRadius: '6px',
+                      border: `1px solid ${colors.border}`,
+                      background: colors.bgDarker,
+                      color: colors.textSoft,
+                      padding: '4px 6px',
+                      fontSize: '11px',
+                      boxSizing: 'border-box',
+                    }}
+                  />
+                  <input
+                    placeholder="value"
+                    value={newParamValue}
+                    onChange={(event) => setNewParamValue(event.target.value)}
+                    onKeyDown={(event) => { if (event.key === 'Enter') handleAddPartParam(); }}
+                    style={{
+                      width: '100%',
+                      borderRadius: '6px',
+                      border: `1px solid ${colors.border}`,
+                      background: colors.bgDarker,
+                      color: colors.textSoft,
+                      padding: '4px 6px',
+                      fontSize: '11px',
+                      boxSizing: 'border-box',
+                    }}
+                  />
+                  <button
+                    onClick={handleAddPartParam}
+                    style={{
+                      borderRadius: '6px',
+                      border: `1px solid ${colors.border}`,
+                      background: colors.bgPanel,
+                      color: colors.textSoft,
+                      cursor: 'pointer',
+                      padding: '4px 8px',
+                      fontSize: '11px',
+                      fontWeight: 700,
+                    }}
+                  >
+                    Add
+                  </button>
+                </div>
+              )}
+            </div>
+          )}
+        </div>
       )}
 
       <div style={{ border: `1px solid ${colors.border}`, borderRadius: '12px', padding: '12px', display: 'flex', flexDirection: 'column', gap: '10px' }}>

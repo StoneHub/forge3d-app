@@ -3,11 +3,13 @@ import Icons from './icons.jsx';
 function SourceBadge({ colors, source }) {
   const label = source?.kind === 'active-render'
     ? 'Current Render'
-    : source?.kind === 'scad-file'
+    : source?.kind === 'scad-file' || source?.kind === 'scad'
       ? 'SCAD'
-      : source?.kind === 'derived'
-        ? 'Derived'
-        : source?.kind === 'hole' ? 'Cutter' : 'STL';
+      : source?.kind === 'inline-scad' || source?.kind === 'mcp-openscad'
+        ? 'Inline SCAD'
+        : source?.kind === 'derived'
+          ? 'Derived'
+          : source?.kind === 'hole' ? 'Cutter' : 'STL';
 
   return (
     <span
@@ -23,6 +25,36 @@ function SourceBadge({ colors, source }) {
       }}
     >
       {label}
+    </span>
+  );
+}
+
+function StatusBadge({ colors, rebuilding = false, status, title }) {
+  if (!rebuilding && (!status || status === 'current')) return null;
+  const effective = rebuilding ? 'building' : status;
+  const palette = effective === 'missing'
+    ? { fg: colors.error, bg: `${colors.error}18`, label: 'Missing' }
+    : effective === 'failed'
+      ? { fg: colors.error, bg: `${colors.error}18`, label: 'Failed' }
+      : effective === 'building'
+        ? { fg: colors.accent, bg: `${colors.accent}18`, label: 'Building' }
+        : { fg: colors.warn, bg: `${colors.warn}18`, label: 'Stale' };
+
+  return (
+    <span
+      title={title || palette.label}
+      style={{
+        fontSize: '10px',
+        fontWeight: 800,
+        textTransform: 'uppercase',
+        letterSpacing: '0.4px',
+        color: palette.fg,
+        background: palette.bg,
+        borderRadius: '999px',
+        padding: '2px 7px',
+      }}
+    >
+      {palette.label}
     </span>
   );
 }
@@ -53,21 +85,32 @@ function IconButton({ active = false, colors, disabled = false, icon: Icon, onCl
 }
 
 export default function AssemblySidebar({
+  autoRebuild = true,
   canAddCurrentRender,
   colors,
+  isDirty = false,
   onAddCurrentRender,
   onDeletePart,
   onDuplicatePart,
   onImportScad,
   onImportStl,
+  onLocatePart,
   onOpenScene,
+  onRebuildPart,
+  onRebuildStale,
   onSaveScene,
   onSelectPart,
+  onToggleAutoRebuild,
   onToggleLock,
   onToggleVisibility,
   parts,
+  rebuildingPartIds = {},
   selectedPartId,
+  staleCount = 0,
+  unbuiltParts = [],
 }) {
+  const totalCount = parts.length + unbuiltParts.length;
+
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: '12px', overflowX: 'hidden' }}>
       <div style={{ display: 'grid', gap: '8px' }}>
@@ -141,9 +184,9 @@ export default function AssemblySidebar({
         <button
           onClick={onSaveScene}
           style={{
-            border: `1px solid ${colors.border}`,
-            background: colors.bgDarker,
-            color: colors.textMuted,
+            border: `1px solid ${isDirty ? colors.accent : colors.border}`,
+            background: isDirty ? `${colors.accent}14` : colors.bgDarker,
+            color: isDirty ? colors.accent : colors.textMuted,
             borderRadius: '10px',
             padding: '8px 10px',
             fontSize: '11px',
@@ -151,18 +194,49 @@ export default function AssemblySidebar({
             cursor: 'pointer',
           }}
         >
-          Save Scene
+          {isDirty ? 'Save Scene *' : 'Save Scene'}
         </button>
       </div>
+
+      {onToggleAutoRebuild && (
+        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '8px' }}>
+          <label style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', fontSize: '11px', color: colors.textMuted, fontWeight: 700, cursor: 'pointer' }}>
+            <input
+              type="checkbox"
+              checked={autoRebuild}
+              onChange={(event) => onToggleAutoRebuild(event.target.checked)}
+              style={{ accentColor: colors.accent }}
+            />
+            Auto-rebuild
+          </label>
+          {staleCount > 0 && onRebuildStale && (
+            <button
+              onClick={onRebuildStale}
+              style={{
+                border: `1px solid ${colors.warn}`,
+                background: `${colors.warn}18`,
+                color: colors.warn,
+                borderRadius: '8px',
+                padding: '4px 8px',
+                fontSize: '10px',
+                fontWeight: 800,
+                cursor: 'pointer',
+              }}
+            >
+              Rebuild Stale ({staleCount})
+            </button>
+          )}
+        </div>
+      )}
 
       <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
         <span style={{ fontSize: '11px', color: colors.textMuted, fontWeight: 800, textTransform: 'uppercase', letterSpacing: '0.5px' }}>
           Assembly Parts
         </span>
-        <span style={{ fontSize: '11px', color: colors.textMuted, fontWeight: 700 }}>{parts.length}</span>
+        <span style={{ fontSize: '11px', color: colors.textMuted, fontWeight: 700 }}>{totalCount}</span>
       </div>
 
-      {parts.length === 0 ? (
+      {totalCount === 0 ? (
         <div style={{ border: `1px dashed ${colors.borderHover}`, borderRadius: '12px', padding: '14px', color: colors.textMuted, fontSize: '12px', lineHeight: 1.5 }}>
           Add the current render or import other meshes to build up an assembly scene.
         </div>
@@ -170,6 +244,7 @@ export default function AssemblySidebar({
         <div style={{ display: 'flex', flexDirection: 'column', gap: '8px', overflowX: 'hidden' }}>
           {parts.map((part) => {
             const selected = part.id === selectedPartId;
+            const rebuilding = Boolean(rebuildingPartIds[part.id]);
             return (
               <div
                 key={part.id}
@@ -201,6 +276,7 @@ export default function AssemblySidebar({
                   </span>
                   <div style={{ display: 'flex', alignItems: 'center', gap: '6px', flexWrap: 'wrap' }}>
                     <SourceBadge colors={colors} source={part.source} />
+                    <StatusBadge colors={colors} rebuilding={rebuilding} status={part.status} title={part.statusDetail} />
                     {part.locked && (
                       <span style={{ fontSize: '10px', color: colors.warn, fontWeight: 800 }}>Locked</span>
                     )}
@@ -221,6 +297,43 @@ export default function AssemblySidebar({
                     onClick={() => onToggleLock(part.id)}
                     title={part.locked ? 'Unlock part' : 'Lock part'}
                   />
+                  {part.status === 'missing' && onLocatePart && (
+                    <button
+                      onClick={() => onLocatePart(part.id)}
+                      style={{
+                        flex: '1 1 86px',
+                        borderRadius: '8px',
+                        border: `1px solid ${colors.accent}`,
+                        background: `${colors.accent}16`,
+                        color: colors.accent,
+                        cursor: 'pointer',
+                        fontSize: '11px',
+                        fontWeight: 700,
+                        padding: '0 8px',
+                      }}
+                    >
+                      Locate…
+                    </button>
+                  )}
+                  {(part.status === 'stale' || part.status === 'failed') && !part.locked && onRebuildPart && (
+                    <button
+                      disabled={rebuilding}
+                      onClick={() => onRebuildPart(part.id)}
+                      style={{
+                        flex: '1 1 86px',
+                        borderRadius: '8px',
+                        border: `1px solid ${colors.warn}`,
+                        background: `${colors.warn}16`,
+                        color: rebuilding ? colors.textFaint : colors.warn,
+                        cursor: rebuilding ? 'not-allowed' : 'pointer',
+                        fontSize: '11px',
+                        fontWeight: 700,
+                        padding: '0 8px',
+                      }}
+                    >
+                      {rebuilding ? 'Building…' : 'Rebuild'}
+                    </button>
+                  )}
                   <button
                     onClick={() => onDuplicatePart(part.id)}
                     style={{
@@ -256,6 +369,68 @@ export default function AssemblySidebar({
                   >
                     Delete
                   </button>
+                </div>
+              </div>
+            );
+          })}
+          {unbuiltParts.map((entry) => {
+            const rebuilding = Boolean(rebuildingPartIds[entry.id]);
+            return (
+              <div
+                key={`unbuilt-${entry.id}`}
+                style={{
+                  border: `1px dashed ${colors.borderHover}`,
+                  background: colors.bgDarker,
+                  borderRadius: '12px',
+                  padding: '10px',
+                  display: 'flex',
+                  flexDirection: 'column',
+                  gap: '6px',
+                }}
+              >
+                <span style={{ fontSize: '12px', fontWeight: 800, color: colors.textMuted, overflowWrap: 'anywhere' }}>
+                  {entry.name || entry.id}
+                </span>
+                <div style={{ display: 'flex', alignItems: 'center', gap: '6px', flexWrap: 'wrap' }}>
+                  <SourceBadge colors={colors} source={entry.source} />
+                  <StatusBadge colors={colors} rebuilding={rebuilding} status={entry.status || 'stale'} title={entry.statusDetail} />
+                  {entry.locked && <span style={{ fontSize: '10px', color: colors.warn, fontWeight: 800 }}>Locked</span>}
+                </div>
+                <div style={{ display: 'flex', gap: '6px', marginTop: '4px', flexWrap: 'wrap' }}>
+                  {entry.status === 'missing' && onLocatePart ? (
+                    <button
+                      onClick={() => onLocatePart(entry.id)}
+                      style={{
+                        borderRadius: '8px',
+                        border: `1px solid ${colors.accent}`,
+                        background: `${colors.accent}16`,
+                        color: colors.accent,
+                        cursor: 'pointer',
+                        fontSize: '11px',
+                        fontWeight: 700,
+                        padding: '4px 10px',
+                      }}
+                    >
+                      Locate…
+                    </button>
+                  ) : !entry.locked && onRebuildPart && (
+                    <button
+                      disabled={rebuilding}
+                      onClick={() => onRebuildPart(entry.id)}
+                      style={{
+                        borderRadius: '8px',
+                        border: `1px solid ${colors.warn}`,
+                        background: `${colors.warn}16`,
+                        color: rebuilding ? colors.textFaint : colors.warn,
+                        cursor: rebuilding ? 'not-allowed' : 'pointer',
+                        fontSize: '11px',
+                        fontWeight: 700,
+                        padding: '4px 10px',
+                      }}
+                    >
+                      {rebuilding ? 'Building…' : 'Build'}
+                    </button>
+                  )}
                 </div>
               </div>
             );

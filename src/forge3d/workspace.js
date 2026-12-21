@@ -81,6 +81,7 @@ export function getDefaultWorkspace() {
     lastSavedCode: '',
     viewSettings: { grid: true, axes: true, wireframe: true, dimensions: true, appearance: { ...DEFAULT_RENDER_APPEARANCE } },
     autoRun: true,
+    assemblyAutoRebuild: true,
     renderProfile: 'quick',
     currentFileName: DEFAULT_FILE_NAME,
     currentFilePath: null,
@@ -109,6 +110,7 @@ export function loadWorkspace() {
       ...getDefaultWorkspace(),
       ...parsed,
       autoRun: typeof parsed.autoRun === 'boolean' ? parsed.autoRun : true,
+      assemblyAutoRebuild: typeof parsed.assemblyAutoRebuild === 'boolean' ? parsed.assemblyAutoRebuild : true,
       renderProfile: parsed.renderProfile === 'final' ? 'final' : 'quick',
       lastSavedCode: parsed.lastSavedCode ?? parsed.code ?? '',
       viewSettings: {

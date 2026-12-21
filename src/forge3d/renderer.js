@@ -65,8 +65,9 @@ function applyViewportAppearance(resources, theme, appearance) {
   }
 }
 
-function createPartMaterial({ appearance, selected = false, locked = false, theme }) {
+function createPartMaterial({ appearance, selected = false, locked = false, missing = false, theme }) {
   const color = new THREE.Color(getMaterialSwatch(appearance.material).color);
+  if (missing) color.lerp(new THREE.Color(theme === 'dark' ? '#64748b' : '#94a3b8'), 0.55);
   return new THREE.MeshStandardMaterial({
     color,
     metalness: 0,
@@ -74,8 +75,8 @@ function createPartMaterial({ appearance, selected = false, locked = false, them
     envMapIntensity: 0.12 + appearance.contrast * 0.08,
     emissive: selected ? new THREE.Color(theme === 'dark' ? '#18455c' : '#2b6cb0') : new THREE.Color(0x000000),
     emissiveIntensity: selected ? 0.45 : 0,
-    transparent: locked,
-    opacity: locked ? 0.75 : 1,
+    transparent: locked || missing,
+    opacity: missing ? 0.42 : locked ? 0.75 : 1,
   });
 }
 
@@ -533,7 +534,16 @@ export function useThreeRenderer({
       resources.assemblyMeshes = new Map();
       (assemblyScene?.parts || []).forEach((part) => {
         if (part.visible === false) return;
-        const mesh = new THREE.Mesh(part.geometry, createPartMaterial({ appearance, selected: part.id === selectedPartId, locked: part.locked, theme }));
+        const mesh = new THREE.Mesh(
+          part.geometry,
+          createPartMaterial({
+            appearance,
+            selected: part.id === selectedPartId,
+            locked: part.locked,
+            missing: part.status === 'missing',
+            theme,
+          }),
+        );
         applyAssemblyTransform(mesh, part.transform);
         mesh.castShadow = true;
         mesh.receiveShadow = true;

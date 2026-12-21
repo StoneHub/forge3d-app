@@ -385,7 +385,7 @@ function makeUiBooleanHarness({ parts, selectedPartId, booleanOperandId, holePic
   vm.runInNewContext(
     extractCallback('cancelActiveBoolean', 'runAssemblyBooleanOperation')
       + extractCallback('runAssemblyBooleanOperation', 'handleRunBooleanOperation')
-      + extractCallback('handleRunBooleanOperation', 'handleSurfacePick')
+      + extractCallback('handleRunBooleanOperation', 'rebuildAssemblyPart')
       + extractCallback('handleSurfacePick', 'handleApplyHole')
       + forgeSource.slice(
         forgeSource.indexOf('  const handleApplyHole = useCallback'),
