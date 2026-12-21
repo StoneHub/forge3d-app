@@ -23,6 +23,7 @@ import {
   saveAssemblyProjectFile,
   sha256Hex,
 } from './assembly-project-io.mjs'
+import { createOpenScadBooleanAdapter } from './assembly-boolean-openscad.mjs'
 import { prusaSlicerAdapter } from './slicer-prusa.mjs'
 import { resolveLspBin } from './lsp-bin.mjs'
 
@@ -53,6 +54,7 @@ const mcpBridge = isMcpSession ? installMcpBridge({
 
 // ── OpenSCAD native binary ──────────────────────────────────────────────────
 const OPENSCAD_RENDER_TIMEOUT_MS = 5 * 60 * 1000
+const OPENSCAD_BOOLEAN_TIMEOUT_MS = 2 * 60 * 1000
 
 // ── Config (userData JSON) ──────────────────────────────────────────────────
 const CONFIG_PATH = path.join(app.getPath('userData'), 'forge3d-config.json')
@@ -337,6 +339,7 @@ let activeFileWatcher = null
 let activeWatchedFilePath = null
 let activeFileWatchTimer = null
 let activeOpenScadRender = null
+let activeAssemblyBoolean = null
 
 function getWindowIconPath() {
   return getAppIconPath({ appRoot: path.join(__dirname, '..'), isPackaged: app.isPackaged })
@@ -640,15 +643,22 @@ function emitOpenScadProgress(webContents, payload) {
 
 const activeAssemblyRenders = new Set()
 
-async function renderScadInput(inputPath, outputPath, {
-  removeInput = false,
-  cwd = undefined,
-  requestId = null,
-  webContents = null,
-  defineOverrides = [],
-  stdinCode = null,
-  trackActiveDesignRender = true,
-} = {}) {
+async function renderScadInput(
+  inputPath,
+  outputPath,
+  {
+    removeInput = false,
+    cwd = undefined,
+    requestId = null,
+    webContents = null,
+    defineOverrides = [],
+    stdinCode = null,
+    trackActiveDesignRender = true,
+    timeoutMs = OPENSCAD_RENDER_TIMEOUT_MS,
+    emitProgress = true,
+    onSession = null,
+  } = {},
+) {
   // With stdinCode, OpenSCAD reads the source from stdin ('-'); inputPath is
   // then only the debug copy.
   const inputArg = typeof stdinCode === 'string' ? '-' : inputPath
@@ -661,6 +671,9 @@ async function renderScadInput(inputPath, outputPath, {
   let renderSucceeded = false
   // OpenSCAD lists every file it read (include, use, import, surface) here.
   const dependencyPath = `${outputPath}.d`
+  const notifyProgress = (payload) => {
+    if (emitProgress) emitOpenScadProgress(webContents, payload)
+  }
 
   const cleanupArtifacts = async () => {
     if (removeInput && renderSucceeded) {
@@ -700,16 +713,18 @@ async function renderScadInput(inputPath, outputPath, {
         cancelled: false,
         cancelReason: null,
       }
-      if (trackActiveDesignRender) {
+      if (typeof onSession === 'function') {
+        onSession(renderSession)
+      } else if (trackActiveDesignRender) {
         activeOpenScadRender = renderSession
       } else {
         activeAssemblyRenders.add(renderSession)
       }
 
       const finish = async (handler) => {
-        if (trackActiveDesignRender && activeOpenScadRender === renderSession) {
+        if (!onSession && trackActiveDesignRender && activeOpenScadRender === renderSession) {
           activeOpenScadRender = null
-        } else if (!trackActiveDesignRender) {
+        } else if (!onSession && !trackActiveDesignRender) {
           activeAssemblyRenders.delete(renderSession)
         }
         try {
@@ -724,7 +739,7 @@ async function renderScadInput(inputPath, outputPath, {
         if (!text) return
         if (stream === 'stdout') stdout += text
         else stderr += text
-        emitOpenScadProgress(webContents, {
+        notifyProgress({
           requestId,
           phase: stream,
           text,
@@ -738,9 +753,9 @@ async function renderScadInput(inputPath, outputPath, {
         try {
           child.kill()
         } catch (_) {}
-      }, OPENSCAD_RENDER_TIMEOUT_MS)
+      }, timeoutMs)
 
-      emitOpenScadProgress(webContents, {
+      notifyProgress({
         requestId,
         phase: 'started',
         command: formatShellCommand(openscadLaunch.command, spawnArgs),
@@ -784,8 +799,10 @@ async function renderScadInput(inputPath, outputPath, {
             const err = new Error(
               cancelledByUser
                 ? 'OpenSCAD render cancelled.'
-                : `OpenSCAD render timed out after ${Math.round(OPENSCAD_RENDER_TIMEOUT_MS / 1000)}s.`,
+                : `OpenSCAD render timed out after ${Math.round(timeoutMs / 1000)}s.`,
             )
+            err.cancelled = cancelledByUser
+            err.timedOut = !cancelledByUser
             err.code = Number.isInteger(code) ? code : null
             err.signal = signal || null
             err.stdout = stdout
@@ -793,7 +810,7 @@ async function renderScadInput(inputPath, outputPath, {
             err.command = command
             err.debugSourcePath = inputPath
             err.elapsedMs = Date.now() - startedAt
-            emitOpenScadProgress(webContents, {
+            notifyProgress({
               requestId,
               phase: cancelledByUser ? 'cancelled' : 'timed_out',
               elapsedMs: err.elapsedMs,
@@ -812,7 +829,7 @@ async function renderScadInput(inputPath, outputPath, {
             err.command = command
             err.debugSourcePath = inputPath
             err.elapsedMs = Date.now() - startedAt
-            emitOpenScadProgress(webContents, {
+            notifyProgress({
               requestId,
               phase: 'exited',
               exitCode: err.code,
@@ -827,7 +844,7 @@ async function renderScadInput(inputPath, outputPath, {
           const stlBuffer = await fs.readFile(outputPath)
           const dependencies = parseDependencyFile(await fs.readFile(dependencyPath, 'utf8').catch(() => ''))
           renderSucceeded = true
-          emitOpenScadProgress(webContents, {
+          notifyProgress({
             requestId,
             phase: 'finished',
             elapsedMs: Date.now() - startedAt,
@@ -845,7 +862,7 @@ async function renderScadInput(inputPath, outputPath, {
       })
     })
   } catch (err) {
-    if (activeOpenScadRender?.requestId === requestId) {
+    if (!onSession && trackActiveDesignRender && activeOpenScadRender?.requestId === requestId) {
       activeOpenScadRender = null
     }
     throw err
@@ -855,6 +872,11 @@ async function renderScadInput(inputPath, outputPath, {
 const renderScadSource = createScadSourceRenderer({
   renderInput: renderScadInput,
   createPaths: buildRenderPaths,
+})
+
+const openScadBooleanAdapter = createOpenScadBooleanAdapter({
+  renderInput: renderScadInput,
+  createWorkDir: () => fs.mkdtemp(path.join(getRenderScratchDir(), 'boolean-')),
 })
 
 function renderScadCode(code, options = {}) {
@@ -1067,6 +1089,81 @@ ipcMain.handle('assembly:saveProject', async (_event, payload = {}) => {
     return saved
   } catch (err) {
     return { error: err.message }
+  }
+})
+
+ipcMain.handle('assembly:runBoolean', async (_event, payload = {}) => {
+  const { requestId = null, operation, operands } = payload
+  if (activeAssemblyBoolean) {
+    activeAssemblyBoolean.cancelled = true
+    activeAssemblyBoolean.cancelReason = 'user'
+    try { activeAssemblyBoolean.child.kill() } catch (_) {}
+    activeAssemblyBoolean = null
+  }
+
+  let sessionRef = null
+  try {
+    const result = await openScadBooleanAdapter.run(
+      { operation, operands },
+      {
+        requestId,
+        timeoutMs: OPENSCAD_BOOLEAN_TIMEOUT_MS,
+        emitProgress: false,
+        onSession: (session) => {
+          sessionRef = session
+          activeAssemblyBoolean = session
+        },
+      },
+    )
+    return {
+      ok: true,
+      engine: result.engine,
+      stl: Array.from(result.stlBuffer),
+      triangleCount: result.triangleCount,
+      warnings: result.warnings,
+      diagnostics: {
+        stdout: result.stdout,
+        stderr: result.stderr,
+        warnings: result.warnings,
+        command: result.command,
+        elapsedMs: result.elapsedMs,
+      },
+    }
+  } catch (err) {
+    return {
+      ok: false,
+      error: err.forgeMessage || err.message || String(err),
+      diagnostics: err.diagnostics || {
+        stdout: err.stdout || '',
+        stderr: err.stderr || '',
+        warnings: [],
+        command: err.command || null,
+        exitCode: Number.isInteger(err.code) ? err.code : null,
+        elapsedMs: err.elapsedMs || null,
+        cancelled: Boolean(err.cancelled),
+        timedOut: Boolean(err.timedOut),
+      },
+    }
+  } finally {
+    if (sessionRef && activeAssemblyBoolean === sessionRef) {
+      activeAssemblyBoolean = null
+    }
+  }
+})
+
+ipcMain.handle('assembly:cancelBoolean', async (_event, { requestId } = {}) => {
+  if (!activeAssemblyBoolean) return { cancelled: false, reason: 'no-active-boolean' }
+  if (requestId && activeAssemblyBoolean.requestId && activeAssemblyBoolean.requestId !== requestId) {
+    return { cancelled: false, reason: 'request-mismatch' }
+  }
+
+  activeAssemblyBoolean.cancelled = true
+  activeAssemblyBoolean.cancelReason = 'user'
+  try {
+    activeAssemblyBoolean.child.kill()
+    return { cancelled: true }
+  } catch (err) {
+    return { cancelled: false, reason: err.message }
   }
 })
 
@@ -1648,6 +1745,11 @@ app.on('before-quit', () => {
   if (activeOpenScadRender) {
     activeOpenScadRender.cancelled = true
     activeOpenScadRender.child.kill()
+  }
+  if (activeAssemblyBoolean) {
+    activeAssemblyBoolean.cancelled = true
+    activeAssemblyBoolean.cancelReason = 'user'
+    try { activeAssemblyBoolean.child.kill() } catch (_) {}
   }
   for (const session of activeAssemblyRenders) {
     session.cancelled = true

@@ -41,7 +41,6 @@ import { createHistoryState, pushHistoryState, redoHistoryState, replaceHistoryS
 import { prepareTemplateInsertion } from "./forge3d/template-merge.js";
 import { getThemeColors } from "./forge3d/theme.js";
 import {
-  createAssemblyGeometryFromPayload,
   createAssemblyGeometryFromDesignGeometry,
   createAssemblyGeometryFromStlBytes,
   createAssemblyPart,
@@ -50,8 +49,13 @@ import {
   deserializeAssemblyScene,
   duplicateAssemblyPart,
   getAssemblyPartMetrics,
-  serializeAssemblyGeometry,
 } from "./forge3d/assembly.js";
+import {
+  applyAssemblyBooleanResult,
+  createAssemblyBooleanIntent,
+  createBooleanError,
+  createDerivedBooleanPart,
+} from "./forge3d/assembly-boolean.js";
 import {
   buildAssemblyProject,
   collectAssemblyWatchPaths,
@@ -511,9 +515,8 @@ export default function Forge3D() {
   const buildIdRef = useRef(0);
   const buildStartRef = useRef(0);
   const buildTimeoutRef = useRef(null);
-  const booleanWorkerRef = useRef(null);
-  const booleanTimeoutRef = useRef(null);
   const booleanRequestIdRef = useRef(0);
+  const activeBooleanRequestIdRef = useRef(null);
   const renderRequestIdRef = useRef(null);
   const renderLogBufferRef = useRef([]);
   const latestRenderedGeometryRef = useRef(null);
@@ -525,7 +528,6 @@ export default function Forge3D() {
   }, []);
   const currentBuildProfileRef = useRef(getRenderProfileConfig(initialWorkspace.renderProfile || 'quick'));
   const BUILD_TIMEOUT = 5 * 60 * 1000;
-  const BOOLEAN_TIMEOUT = 30 * 1000;
 
   const colors = getThemeColors(theme);
   const activeRenderProfile = useMemo(() => getRenderProfileConfig(renderProfile), [renderProfile]);
@@ -1099,63 +1101,46 @@ export default function Forge3D() {
     }
   }, [assemblyAutoRebuild, assemblyScenePath, forgeAPI, handleSaveAssemblyScene, isAssemblyDirty, queueAssemblyFitView, replaceAssemblySceneWithoutHistory]);
 
-  const terminateBooleanWorker = useCallback(() => {
-    if (booleanTimeoutRef.current) {
-      clearTimeout(booleanTimeoutRef.current);
-      booleanTimeoutRef.current = null;
+  const cancelActiveBoolean = useCallback(() => {
+    const activeRequestId = activeBooleanRequestIdRef.current;
+    activeBooleanRequestIdRef.current = null;
+    if (activeRequestId && typeof forgeAPI.cancelAssemblyBoolean === 'function') {
+      forgeAPI.cancelAssemblyBoolean(activeRequestId).catch(() => {});
     }
-    if (booleanWorkerRef.current) {
-      booleanWorkerRef.current.terminate();
-      booleanWorkerRef.current = null;
-    }
-  }, []);
+  }, [forgeAPI]);
 
-  const runAssemblyBooleanOperation = useCallback((operation, primaryPart, operandPart) => new Promise((resolve, reject) => {
-    terminateBooleanWorker();
-    const worker = new Worker(new URL('./forge3d/assembly-boolean-worker.js', import.meta.url), { type: 'module' });
-    const requestId = ++booleanRequestIdRef.current;
-    booleanWorkerRef.current = worker;
+  const runAssemblyBooleanOperation = useCallback(async (operation, operands, { name, extraMetadata } = {}) => {
+    if (typeof forgeAPI.runAssemblyBoolean !== 'function') {
+      throw new Error('Native assembly boolean adapter is unavailable in this environment.');
+    }
+    const intent = createAssemblyBooleanIntent({ operation, operands });
+    cancelActiveBoolean();
+    const requestId = `assembly-boolean-${++booleanRequestIdRef.current}`;
+    activeBooleanRequestIdRef.current = requestId;
     setAssemblyBooleanState({ running: true, operation });
 
-    const finish = () => {
-      setAssemblyBooleanState({ running: false, operation: null });
-      terminateBooleanWorker();
-    };
-
-    booleanTimeoutRef.current = setTimeout(() => {
-      finish();
-      reject(new Error(`Boolean ${operation} timed out after ${Math.round(BOOLEAN_TIMEOUT / 1000)}s`));
-    }, BOOLEAN_TIMEOUT);
-
-    worker.onmessage = (event) => {
-      if (event.data?.requestId !== requestId) return;
-      const payload = event.data;
-      finish();
-      if (payload.ok) {
-        resolve(payload.geometry);
-        return;
+    try {
+      const response = await forgeAPI.runAssemblyBoolean({ requestId, ...intent });
+      if (activeBooleanRequestIdRef.current !== requestId) {
+        const staleError = new Error(`Boolean ${operation} was cancelled.`);
+        staleError.cancelled = true;
+        throw staleError;
       }
-      reject(new Error(payload.error || `Boolean ${operation} failed`));
-    };
-
-    worker.onerror = (event) => {
-      finish();
-      reject(new Error(event.message || `Boolean ${operation} worker crashed`));
-    };
-
-    worker.postMessage({
-      requestId,
-      operation,
-      primary: {
-        geometry: serializeAssemblyGeometry(primaryPart.geometry),
-        transform: primaryPart.transform,
-      },
-      operand: {
-        geometry: serializeAssemblyGeometry(operandPart.geometry),
-        transform: operandPart.transform,
-      },
-    });
-  }), [BOOLEAN_TIMEOUT, terminateBooleanWorker]);
+      if (!response?.ok) {
+        throw createBooleanError(response, operation);
+      }
+      const derivedPart = createDerivedBooleanPart({ intent, result: response, name, extraMetadata });
+      return {
+        derivedPart,
+        warnings: Array.isArray(response.warnings) ? response.warnings : [],
+      };
+    } finally {
+      if (activeBooleanRequestIdRef.current === requestId) {
+        activeBooleanRequestIdRef.current = null;
+        setAssemblyBooleanState({ running: false, operation: null });
+      }
+    }
+  }, [cancelActiveBoolean, forgeAPI]);
 
   const handleRunBooleanOperation = useCallback(async (operation) => {
     const primaryPart = selectedAssemblyPart;
@@ -1171,35 +1156,38 @@ export default function Forge3D() {
 
     try {
       setStatusMessage(`Running ${operation} for ${primaryPart.name} and ${operandPart.name}...`);
-      const payload = await runAssemblyBooleanOperation(operation, primaryPart, operandPart);
-      const bakedGeometry = createAssemblyGeometryFromPayload(payload);
+      const { derivedPart, warnings } = await runAssemblyBooleanOperation(operation, [primaryPart, operandPart]);
+      const currentParts = latestAssemblySceneRef.current.parts;
+      if (
+        currentParts.find((part) => part.id === primaryPart.id) !== primaryPart
+        || currentParts.find((part) => part.id === operandPart.id) !== operandPart
+      ) {
+        throw new Error('An operand changed during the boolean operation. Run it again.');
+      }
 
-      const derivedPart = createAssemblyPart({
-        name: `${primaryPart.name} ${operation} ${operandPart.name}`,
-        source: { kind: 'derived', filePath: null },
-        geometry: bakedGeometry,
-        metadata: {
-          derivedFrom: [primaryPart.id, operandPart.id],
-          operation,
-        },
-      });
-
-      updateAssemblyScene((current) => ({
-        ...current,
-        parts: [
-          ...current.parts.map((part) => (
-            part.id === primaryPart.id || part.id === operandPart.id
-              ? { ...part, visible: false }
-              : part
-          )),
+      updateAssemblyScene((current) => {
+        if (
+          current.parts.find((part) => part.id === primaryPart.id) !== primaryPart
+          || current.parts.find((part) => part.id === operandPart.id) !== operandPart
+        ) {
+          return current;
+        }
+        return applyAssemblyBooleanResult(current, {
           derivedPart,
-        ],
-        selectedPartId: derivedPart.id,
-      }));
+          operandIds: [primaryPart.id, operandPart.id],
+        });
+      });
+      if (warnings.length > 0) {
+        setResult((current) => ({ ...current, warnings: [...(current.warnings || []), ...warnings] }));
+      }
       setStatusMessage(`${operation} created ${derivedPart.name}`);
       queueAssemblyFitView();
     } catch (error) {
-      setResult({ objects: [], logs: [], errors: [error.message], warnings: [], variables: {} });
+      setResult((current) => ({
+        ...current,
+        errors: [error.message],
+        warnings: error.warnings?.length ? error.warnings : (current.warnings || []),
+      }));
       setActiveTab('errors');
       setStatusMessage(`Boolean ${operation} failed: ${error.message}`);
     }
@@ -1561,21 +1549,25 @@ export default function Forge3D() {
     });
     try {
       setHoleError('');
-      const payload = await runAssemblyBooleanOperation('subtract', target, cutter);
+      const { derivedPart: derived, warnings } = await runAssemblyBooleanOperation('subtract', [target, cutter], {
+        name: `${target.name} · Ø${holeDiameter} hole`,
+        extraMetadata: { hole: cutter.metadata.hole, scad: holePreview.scad },
+      });
       if (latestAssemblySceneRef.current.parts.find((part) => part.id === target.id) !== target) {
         throw new Error('The target changed during the cut. Pick the surface again.');
       }
-      const derived = createAssemblyPart({
-        name: `${target.name} · Ø${holeDiameter} hole`,
-        source: { kind: 'derived', filePath: null },
-        geometry: createAssemblyGeometryFromPayload(payload),
-        metadata: { derivedFrom: [target.id, cutter.id], operation: 'subtract', hole: cutter.metadata.hole, scad: holePreview.scad },
-      });
       updateAssemblyScene((current) => {
-        // Never publish a stale result over a part changed during the worker run.
+        // Never publish a stale result over a part changed during the native run.
         if (current.parts.find((part) => part.id === target.id) !== target) return current;
-        return { ...current, parts: [...current.parts.map((part) => part.id === target.id ? { ...part, visible: false } : part), cutter, derived], selectedPartId: derived.id };
+        return applyAssemblyBooleanResult(current, {
+          derivedPart: derived,
+          operandIds: [target.id],
+          extraParts: [cutter],
+        });
       });
+      if (warnings.length > 0) {
+        setResult((current) => ({ ...current, warnings: [...(current.warnings || []), ...warnings] }));
+      }
       setHoleTool(false);
       setHolePick(null);
       setStatusMessage('Hole created. Original part and cutter retained in the scene.');
@@ -1589,8 +1581,8 @@ export default function Forge3D() {
 
 
   useEffect(() => () => {
-    terminateBooleanWorker();
-  }, [terminateBooleanWorker]);
+    cancelActiveBoolean();
+  }, [cancelActiveBoolean]);
 
   const loadFileSnapshot = useCallback(async (filePath, { quiet = false, reason = 'reload' } = {}) => {
     if (!filePath || !forgeAPI.readFileSnapshot) return null;

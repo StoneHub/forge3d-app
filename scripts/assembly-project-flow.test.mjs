@@ -174,9 +174,8 @@ function harness({
     setSidebarOpen() {},
     queueAssemblyFitView() {},
   };
-
   const snippet = callback('handleSaveAssemblyScene', 'handleOpenAssemblyScene')
-    + callback('handleOpenAssemblyScene', 'terminateBooleanWorker')
+    + callback('handleOpenAssemblyScene', 'cancelActiveBoolean')
     + callback('rebuildAssemblyPart', 'rebuildStaleAssemblyParts')
     + callback('locateAssemblyPartSource', 'handleUpdateAssemblyPartParams')
     + callback('applyExternalAssemblyProject', 'loadAssemblyProjectSnapshot')

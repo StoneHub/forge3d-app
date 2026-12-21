@@ -1,10 +1,21 @@
 import assert from 'node:assert/strict';
+import { execFile } from 'node:child_process';
+import fs from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
 import test from 'node:test';
+import { promisify } from 'node:util';
 import * as THREE from 'three';
 import { applyAssemblyTransform, buildAssemblyTransformMatrix, normalizeTransform,
   getAssemblyPartWorldBox, createFloorAlignedTransform, createCenteredTransform,
-  scadToViewportMatrix, viewportToScadMatrix } from '../src/forge3d/assembly-transform.js';
-import { createAssemblyPart, serializeAssemblyGeometry, serializeAssemblyScene, deserializeAssemblyScene } from '../src/forge3d/assembly.js';
+  scadToViewportMatrix, viewportToScadMatrix, viewportTransformToScad } from '../src/forge3d/assembly-transform.js';
+import { createAssemblyPart, serializeAssemblyScene, deserializeAssemblyScene } from '../src/forge3d/assembly.js';
+import { createAssemblyBooleanIntent, createDerivedBooleanPart } from '../src/forge3d/assembly-boolean.js';
+import { createOpenScadBooleanAdapter } from '../electron/assembly-boolean-openscad.mjs';
+import { resolveOpenScadLaunch } from '../electron/openscad-bin.mjs';
+
+const execFileAsync = promisify(execFile);
+const installedOpenScad = resolveOpenScadLaunch();
 
 const near = (actual, expected) => actual.forEach((value, i) => assert.ok(Math.abs(value - expected[i]) < 1e-5, `${actual} != ${expected}`));
 
@@ -67,25 +78,40 @@ test('source and viewport coordinate conversions are inverses', () => {
   near(viewport.applyMatrix4(viewportToScadMatrix()).toArray(), source.toArray());
 });
 
-test('real boolean worker includes operand scale and rotation', async (t) => {
-  const previous = globalThis.self;
-  let response;
-  globalThis.self = { postMessage: (value) => { response = value; } };
-  t.after(() => { if (previous === undefined) delete globalThis.self; else globalThis.self = previous; });
-  await import('../src/forge3d/assembly-boolean-worker.js');
-  const geometry = serializeAssemblyGeometry(new THREE.BoxGeometry(2, 2, 2).toNonIndexed());
-  const run = (transform) => {
-    self.onmessage({ data: { requestId: 'test', operation: 'union', primary: { geometry, transform },
-      operand: { geometry, transform: { position: [10, 0, 0] } } } });
-    assert.equal(response.ok, true, response.error);
-    const positions = response.geometry.position;
-    return [0, 1, 2].map((axis) => {
-      const values = positions.filter((_, i) => i % 3 === axis);
-      return [Math.min(...values), Math.max(...values)];
-    });
+test('boolean intent shares viewportTransformToScad and native OpenSCAD union matches scaled/rotated bounds', async (t) => {
+  const geometry = new THREE.BoxGeometry(2, 2, 2).toNonIndexed();
+  const makeParts = (transform) => [
+    createAssemblyPart({ id: 'primary', name: 'Primary', geometry, transform }),
+    createAssemblyPart({ id: 'operand', name: 'Operand', geometry, transform: { position: [10, 0, 0] } }),
+  ];
+
+  const scaledIntent = createAssemblyBooleanIntent({ operation: 'union', operands: makeParts({ scale: [3, 1, 1] }) });
+  assert.deepEqual(scaledIntent.operands[0].transform, viewportTransformToScad({ scale: [3, 1, 1] }));
+  const combinedTransform = { position: [2, 4, 0], rotation: [0, 0, 90], scale: [3, 1, 1] };
+  const combinedIntent = createAssemblyBooleanIntent({ operation: 'union', operands: makeParts(combinedTransform) });
+  assert.deepEqual(combinedIntent.operands[0].transform, viewportTransformToScad(combinedTransform));
+
+  if (!installedOpenScad.command) return;
+
+  const adapter = createOpenScadBooleanAdapter({
+    createWorkDir: () => fs.mkdtemp(path.join(os.tmpdir(), 'forge3d-transform-bool-')),
+    renderInput: async (inputPath, outputPath, { cwd }) => {
+      const { stdout, stderr } = await execFileAsync(
+        installedOpenScad.command,
+        [...installedOpenScad.argsPrefix, '-o', outputPath, inputPath],
+        { cwd, encoding: 'utf8' },
+      );
+      return { stlBuffer: await fs.readFile(outputPath), stdout, stderr };
+    },
+  });
+
+  const runBounds = async (intent) => {
+    const result = await adapter.run(intent);
+    const derived = createDerivedBooleanPart({ intent, result: { ...result, stl: result.stlBuffer } });
+    const box = getAssemblyPartWorldBox(derived);
+    return [box.min.x, box.max.x, box.min.y, box.max.y, box.min.z, box.max.z];
   };
-  const scaled = run({ scale: [3, 1, 1] });
-  near(scaled.flat(), [-3, 11, -1, 1, -1, 1]);
-  const combined = run({ position: [2, 4, 0], rotation: [0, 0, 90], scale: [3, 1, 1] });
-  near(combined.flat(), [1, 11, -1, 7, -1, 1]);
+
+  near(await runBounds(scaledIntent), [-3, 11, -1, 1, -1, 1]);
+  near(await runBounds(combinedIntent), [1, 11, -1, 7, -1, 1]);
 });

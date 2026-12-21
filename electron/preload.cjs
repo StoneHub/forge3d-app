@@ -28,6 +28,8 @@ contextBridge.exposeInMainWorld('forgeAPI', {
   openAssemblyScene: () => ipcRenderer.invoke('assembly:openScene'),
   readAssemblyProject: (filePath) => ipcRenderer.invoke('assembly:readProject', filePath),
   saveAssemblyProject: (payload) => ipcRenderer.invoke('assembly:saveProject', payload),
+  runAssemblyBoolean: (payload) => ipcRenderer.invoke('assembly:runBoolean', payload),
+  cancelAssemblyBoolean: (requestId) => ipcRenderer.invoke('assembly:cancelBoolean', { requestId }),
   buildAssemblyPart: (payload) => ipcRenderer.invoke('assembly:buildPart', payload),
   checkAssemblyPartStatuses: (payload) => ipcRenderer.invoke('assembly:checkStatuses', payload),
   locateAssemblyPartSource: (payload) => ipcRenderer.invoke('assembly:locateSource', payload),

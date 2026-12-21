@@ -4,6 +4,15 @@ import * as THREE from 'three';
 export const scadToViewportMatrix = () => new THREE.Matrix4().makeRotationX(-Math.PI / 2);
 export const viewportToScadMatrix = () => new THREE.Matrix4().makeRotationX(Math.PI / 2);
 
+const SCAD_TO_VIEWPORT_QUATERNION = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(1, 0, 0), -Math.PI / 2);
+const VIEWPORT_TO_SCAD_QUATERNION = SCAD_TO_VIEWPORT_QUATERNION.clone().invert();
+
+// Trim float noise so saved files and generated SCAD transforms diff cleanly.
+function tidyMetric(value) {
+  const rounded = Math.round(value * 1e6) / 1e6;
+  return Object.is(rounded, -0) ? 0 : rounded;
+}
+
 function vector(value, fallback) {
   return fallback.map((entry, index) => Number.isFinite(value?.[index]) ? value[index] : entry);
 }
@@ -14,6 +23,34 @@ export function normalizeTransform(transform = {}) {
     rotation: vector(transform.rotation, [0, 0, 0]),
     scale: vector(transform.scale, [1, 1, 1]),
   };
+}
+
+function changeTransformFrame(transform, frame, fromOrder, toOrder) {
+  const { position, rotation, scale } = normalizeTransform(transform);
+  const inverse = frame.clone().invert();
+  const nextPosition = new THREE.Vector3(...position).applyQuaternion(frame);
+  const quaternion = new THREE.Quaternion().setFromEuler(
+    new THREE.Euler(...rotation.map(THREE.MathUtils.degToRad), fromOrder),
+  );
+  // Conjugating by the frame rotation expresses the same rotation in the other frame.
+  const nextQuaternion = frame.clone().multiply(quaternion).multiply(inverse);
+  const euler = new THREE.Euler().setFromQuaternion(nextQuaternion, toOrder);
+  // A frame change by a quarter turn about X swaps the Y and Z scale axes.
+  return {
+    position: nextPosition.toArray().map(tidyMetric),
+    rotation: [euler.x, euler.y, euler.z].map((value) => tidyMetric(THREE.MathUtils.radToDeg(value))),
+    scale: [scale[0], scale[2], scale[1]].map(tidyMetric),
+  };
+}
+
+// OpenSCAD rotate([x,y,z]) rotates about X, then Y, then Z: Rz·Ry·Rx, which is
+// Three.js Euler order 'ZYX'.
+export function viewportTransformToScad(transform) {
+  return changeTransformFrame(transform, VIEWPORT_TO_SCAD_QUATERNION, 'XYZ', 'ZYX');
+}
+
+export function scadTransformToViewport(transform) {
+  return changeTransformFrame(transform, SCAD_TO_VIEWPORT_QUATERNION, 'ZYX', 'XYZ');
 }
 
 function components(transform) {
