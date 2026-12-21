@@ -1991,13 +1991,16 @@ export default function Forge3D() {
           sourceName: fileName,
           sourcePath: snapshot.filePath,
         });
+        if (!ok) {
+          throw new Error(`OpenSCAD render failed for ${fileName}.`);
+        }
         await Promise.race([
           new Promise((resolve) => window.requestAnimationFrame(() => window.requestAnimationFrame(resolve))),
           new Promise((resolve) => window.setTimeout(resolve, 160)),
         ]);
         await new Promise((resolve) => window.setTimeout(resolve, 500));
 
-        await forgeAPI.notifyReleaseScreenshotReady?.({ ok });
+        await forgeAPI.notifyReleaseScreenshotReady?.({ ok: true });
       } catch (err) {
         await forgeAPI.notifyReleaseScreenshotReady?.({ ok: false, error: err.message });
       }
