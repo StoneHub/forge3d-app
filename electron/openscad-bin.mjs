@@ -107,6 +107,12 @@ function summarizeSpawnFailure(result = {}) {
     .join('\n');
 }
 
+function parseOpenScadVersion(detail) {
+  const firstLine = String(detail || '').split(/\r?\n/).map((line) => line.trim()).find(Boolean) || '';
+  const match = firstLine.match(/OpenSCAD\s+version\s+(.+)/i);
+  return match ? match[1].trim() : (firstLine || null);
+}
+
 function smokeTestLaunch(command, args, spawnSync) {
   try {
     const result = spawnSync(command, args, {
@@ -114,14 +120,17 @@ function smokeTestLaunch(command, args, spawnSync) {
       timeout: 15000,
       windowsHide: true,
     });
+    const detail = summarizeSpawnFailure(result);
     return {
       ok: result.status === 0,
-      detail: summarizeSpawnFailure(result),
+      detail,
+      version: result.status === 0 ? parseOpenScadVersion(detail) : null,
     };
   } catch (err) {
     return {
       ok: false,
       detail: err.message,
+      version: null,
     };
   }
 }
@@ -139,6 +148,7 @@ export function resolveOpenScadLaunch({
       command: null,
       argsPrefix: [],
       archMode: null,
+      version: null,
     };
   }
 
@@ -152,15 +162,18 @@ export function resolveOpenScadLaunch({
         command: null,
         argsPrefix: [],
         archMode: null,
+        version: null,
         error: 'Rosetta launcher not found.',
         message: `FORGE3D_OPENSCAD_ARCH=x86_64 was requested, but ${archBin} is not available.`,
       };
     }
+    const forcedSmoke = smokeTestLaunch(archBin, ['-x86_64', resolution.path, '--version'], spawnSync);
     return {
       ...resolution,
       command: archBin,
       argsPrefix: ['-x86_64', resolution.path],
       archMode: 'x86_64-forced',
+      version: forcedSmoke.version,
       launchWarning: null,
     };
   }
@@ -172,6 +185,7 @@ export function resolveOpenScadLaunch({
       command: resolution.path,
       argsPrefix: [],
       archMode: platform === 'darwin' ? 'native-or-system-default' : 'system-default',
+      version: directSmoke.version,
       launchWarning: null,
     };
   }
@@ -184,6 +198,7 @@ export function resolveOpenScadLaunch({
         command: archBin,
         argsPrefix: ['-x86_64', resolution.path],
         archMode: 'x86_64-rosetta',
+        version: rosettaSmoke.version,
         launchWarning: `OpenSCAD native launch failed; using Rosetta x86_64 fallback.\n${directSmoke.detail}`,
       };
     }
@@ -195,6 +210,7 @@ export function resolveOpenScadLaunch({
     command: null,
     argsPrefix: [],
     archMode: null,
+    version: null,
     error: 'OpenSCAD executable could not be launched.',
     message: [
       `OpenSCAD was found at ${resolution.path}, but could not be launched.`,

@@ -12,7 +12,17 @@ import { isAllowedExternalUrl, isAllowedRendererNavigation } from './security.mj
 import { installMcpBridge } from './mcp-bridge.mjs'
 import { getAppIconPath, setDevelopmentDockIcon } from './app-icons.mjs'
 import { createDependencyWatcher, parseDependencyFile, selectWatchableDependencies } from './openscad-deps.mjs'
-import { PROJECT_EXTENSION, openAssemblyProjectFile, saveAssemblyProjectFile } from './assembly-project-io.mjs'
+import {
+  PROJECT_EXTENSION,
+  buildAssemblyProjectPart,
+  computePartInputKey,
+  evaluateAssemblyPartStatuses,
+  hashFile,
+  hashFiles,
+  openAssemblyProjectFile,
+  saveAssemblyProjectFile,
+  sha256Hex,
+} from './assembly-project-io.mjs'
 import { prusaSlicerAdapter } from './slicer-prusa.mjs'
 import { resolveLspBin } from './lsp-bin.mjs'
 
@@ -628,7 +638,17 @@ function emitOpenScadProgress(webContents, payload) {
   }
 }
 
-async function renderScadInput(inputPath, outputPath, { removeInput = false, cwd = undefined, requestId = null, webContents = null, defineOverrides = [], stdinCode = null } = {}) {
+const activeAssemblyRenders = new Set()
+
+async function renderScadInput(inputPath, outputPath, {
+  removeInput = false,
+  cwd = undefined,
+  requestId = null,
+  webContents = null,
+  defineOverrides = [],
+  stdinCode = null,
+  trackActiveDesignRender = true,
+} = {}) {
   // With stdinCode, OpenSCAD reads the source from stdin ('-'); inputPath is
   // then only the debug copy.
   const inputArg = typeof stdinCode === 'string' ? '-' : inputPath
@@ -680,11 +700,17 @@ async function renderScadInput(inputPath, outputPath, { removeInput = false, cwd
         cancelled: false,
         cancelReason: null,
       }
-      activeOpenScadRender = renderSession
+      if (trackActiveDesignRender) {
+        activeOpenScadRender = renderSession
+      } else {
+        activeAssemblyRenders.add(renderSession)
+      }
 
       const finish = async (handler) => {
-        if (activeOpenScadRender === renderSession) {
+        if (trackActiveDesignRender && activeOpenScadRender === renderSession) {
           activeOpenScadRender = null
+        } else if (!trackActiveDesignRender) {
+          activeAssemblyRenders.delete(renderSession)
         }
         try {
           await handler()
@@ -942,14 +968,34 @@ ipcMain.handle('assembly:importPart', async (_event, options = {}) => {
   try {
     let stlBuffer = null
     let sourceKind = 'stl-file'
+    let build = null
 
     if (extension === '.stl') {
       stlBuffer = await fs.readFile(filePath)
       sourceKind = 'stl-file'
+      const digest = await hashFile(filePath)
+      build = {
+        ...(digest ? { sources: { [filePath]: digest } } : {}),
+        key: computePartInputKey({ kind: 'stl' }),
+        lastGood: sha256Hex(stlBuffer),
+      }
     } else if (extension === '.scad') {
-      const rendered = await renderScadSource({ sourcePath: filePath, sourceName: path.basename(filePath) })
+      const rendered = await renderScadSource({
+        sourcePath: filePath,
+        sourceName: path.basename(filePath),
+        trackActiveDesignRender: false,
+      })
       stlBuffer = rendered.stlBuffer
       sourceKind = 'scad-file'
+      const depList = [...new Set([filePath, ...(rendered.dependencies || [])])]
+      const { hashes } = await hashFiles(depList)
+      const openscadVersion = getOpenScadResolution().version || null
+      build = {
+        ...(Object.keys(hashes).length > 0 ? { sources: hashes } : {}),
+        key: computePartInputKey({ kind: 'scad' }),
+        lastGood: sha256Hex(stlBuffer),
+        ...(openscadVersion ? { openscadVersion } : {}),
+      }
     } else {
       return { error: `Unsupported file type: ${extension}` }
     }
@@ -963,6 +1009,7 @@ ipcMain.handle('assembly:importPart', async (_event, options = {}) => {
         kind: sourceKind,
         filePath,
       },
+      build,
       stl: Array.from(stlBuffer),
     }
   } catch (err) {
@@ -1013,10 +1060,84 @@ ipcMain.handle('assembly:saveProject', async (_event, payload = {}) => {
   }
 
   try {
-    return await saveAssemblyProjectFile({ filePath, doc, meshes })
+    const saved = await saveAssemblyProjectFile({ filePath, doc, meshes })
+    if (saved?.contentHash) {
+      lastSavedAssemblyProjects.set(filePath, { contentHash: saved.contentHash, atMs: Date.now() })
+    }
+    return saved
   } catch (err) {
     return { error: err.message }
   }
+})
+
+ipcMain.handle('assembly:readProject', async (_event, filePath) => {
+  if (!filePath || typeof filePath !== 'string') return { error: 'Project path is required.' }
+  const opened = await openAssemblyProjectFile(filePath)
+  if (opened.error) return { error: opened.error }
+  return { type: 'project', filePath, name: path.basename(filePath), ...opened }
+})
+
+ipcMain.handle('assembly:buildPart', async (_event, { part, projectPath = null } = {}) => {
+  const projectDir = projectPath ? path.dirname(projectPath) : null
+  const openscadVersion = getOpenScadResolution().version || null
+  const result = await buildAssemblyProjectPart({
+    part,
+    projectDir,
+    openscadVersion,
+    renderScad: (options) => renderScadSource({ ...options, trackActiveDesignRender: false }),
+  })
+  if (!result.ok) return result
+  return {
+    ok: true,
+    stl: Array.from(result.stlBuffer),
+    build: result.build,
+    dependencies: result.dependencies || [],
+    stdout: result.stdout || '',
+    stderr: result.stderr || '',
+  }
+})
+
+ipcMain.handle('assembly:checkStatuses', async (_event, { parts = [], projectPath = null, presentPartIds = [] } = {}) => {
+  const projectDir = projectPath ? path.dirname(projectPath) : null
+  const presentSet = new Set(Array.isArray(presentPartIds) ? presentPartIds : [])
+  const meshes = Object.fromEntries([...presentSet].map((id) => [id, [1]]))
+  const partStatuses = await evaluateAssemblyPartStatuses({ parts, projectDir, meshes })
+  return { partStatuses }
+})
+
+ipcMain.handle('assembly:locateSource', async (_event, { kind = 'any', currentPath = null, projectPath = null } = {}) => {
+  const extensions = kind === 'stl' || kind === 'stl-file'
+    ? ['stl']
+    : kind === 'scad' || kind === 'scad-file' || kind === 'active-render'
+      ? ['scad']
+      : ['scad', 'stl']
+  const defaultDir = (currentPath && fsSync.existsSync(path.dirname(currentPath)))
+    ? path.dirname(currentPath)
+    : (projectPath && fsSync.existsSync(path.dirname(projectPath)) ? path.dirname(projectPath) : undefined)
+  const { canceled, filePaths } = await dialog.showOpenDialog({
+    title: 'Locate Missing Part Source',
+    defaultPath: defaultDir,
+    filters: [
+      { name: extensions.length === 1 ? `${extensions[0].toUpperCase()} files` : 'Assembly source files', extensions },
+      { name: 'All supported files', extensions: ['scad', 'stl'] },
+    ],
+    properties: ['openFile'],
+  })
+  if (canceled || filePaths.length === 0) return null
+  return { filePath: filePaths[0], name: path.basename(filePaths[0]) }
+})
+
+ipcMain.handle('assembly:confirmDiscard', async (_event, { projectName = 'current assembly' } = {}) => {
+  const { response } = await dialog.showMessageBox(mainWin, {
+    type: 'warning',
+    buttons: ['Save', 'Discard', 'Cancel'],
+    defaultId: 0,
+    cancelId: 2,
+    title: 'Unsaved Assembly Changes',
+    message: `Save changes to ${projectName} before opening another Assembly?`,
+    detail: 'Your unsaved transforms, parameters, or measurements will be lost if you discard them.',
+  })
+  return response === 0 ? 'save' : response === 1 ? 'discard' : 'cancel'
 })
 
 ipcMain.handle('viewport:saveCapture', async (_event, payload = {}) => {
@@ -1258,6 +1379,18 @@ ipcMain.handle('openscad:render', async (_event, { code, sourceName, sourcePath,
     if (isMcpSession) mcpNativeRender = { requestId, stlBuffer: renderResult.stlBuffer }
     // The slicer reads this STL: OpenSCAD's own output, not a scene re-export.
     lastDesignRender = { requestId: requestId || null, stlBuffer: renderResult.stlBuffer, sourceName: sourceName || 'model.scad' }
+    const allDeps = selectWatchableDependencies(renderResult.dependencies, { exclude: [sourcePath] })
+    const hashTargets = [...new Set([sourcePath, ...allDeps].filter(Boolean))]
+    const { hashes: sourceHashes } = await hashFiles(hashTargets)
+    const openscadVersion = getOpenScadResolution().version || null
+    const build = {
+      ...(Object.keys(sourceHashes).length > 0 ? { sources: sourceHashes } : {}),
+      key: computePartInputKey(sourcePath
+        ? { kind: 'scad' }
+        : { kind: 'inline-scad', code: typeof code === 'string' ? code : '' }),
+      lastGood: sha256Hex(renderResult.stlBuffer),
+      ...(openscadVersion ? { openscadVersion } : {}),
+    }
     // Return as a plain array so it survives IPC serialization
     return {
       stl: Array.from(renderResult.stlBuffer),
@@ -1265,8 +1398,9 @@ ipcMain.handle('openscad:render', async (_event, { code, sourceName, sourcePath,
       stderr: renderResult.stderr,
       command: renderResult.command,
       elapsedMs: renderResult.elapsedMs,
+      build,
       // The open document has its own watcher; report everything else it read.
-      dependencies: selectWatchableDependencies(renderResult.dependencies, { exclude: [sourcePath] }),
+      dependencies: allDeps,
     }
   } catch (err) {
     const msg = err.forgeMessage || formatScadFailure(err, { sourceName })
@@ -1445,6 +1579,47 @@ ipcMain.handle('deps:watch', (_event, paths) => {
   return { watching: dependencyWatcher.set(valid) }
 })
 
+// ── Assembly Project & source file watching ──────────────────────────────────
+const lastSavedAssemblyProjects = new Map()
+const assemblyProjectWatcher = createDependencyWatcher({
+  onChange: async (payload) => {
+    if (!payload?.filePath) return
+    if (payload.exists !== false) {
+      const recent = lastSavedAssemblyProjects.get(payload.filePath)
+      if (recent && Date.now() - recent.atMs < 2500) {
+        try {
+          const currentHash = sha256Hex(await fs.readFile(payload.filePath))
+          if (currentHash === recent.contentHash) return
+        } catch (_) {}
+      }
+    }
+    safeSendToWindow(mainWin, 'assembly:projectChanged', payload)
+  },
+})
+
+const assemblySourcesWatcher = createDependencyWatcher({
+  onChange: (payload) => safeSendToWindow(mainWin, 'assembly:sourceChanged', payload),
+})
+
+ipcMain.handle('assembly:watchProject', (_event, filePath) => {
+  if (!filePath || typeof filePath !== 'string' || !path.isAbsolute(filePath)) {
+    return { watching: assemblyProjectWatcher.set([]) }
+  }
+  return { watching: assemblyProjectWatcher.set([filePath]) }
+})
+
+ipcMain.handle('assembly:unwatchProject', () => {
+  assemblyProjectWatcher.set([])
+  return { watching: [] }
+})
+
+ipcMain.handle('assembly:watchSources', (_event, paths) => {
+  const valid = Array.isArray(paths)
+    ? paths.filter((entry) => typeof entry === 'string' && path.isAbsolute(entry)).slice(0, MAX_WATCHED_DEPENDENCIES)
+    : []
+  return { watching: assemblySourcesWatcher.set(valid) }
+})
+
 // ── App lifecycle ─────────────────────────────────────────────────────────────
 app.whenReady().then(async () => {
   if (mcpShuttingDown) return
@@ -1460,6 +1635,8 @@ app.on('window-all-closed', () => {
   stopWatchingFile()
   if (lspProcess) { lspProcess.kill(); lspProcess = null }
   dependencyWatcher.close()
+  assemblyProjectWatcher.close()
+  assemblySourcesWatcher.close()
   if (process.platform !== 'darwin' || isMcpSession) app.quit()
 })
 
@@ -1472,6 +1649,11 @@ app.on('before-quit', () => {
     activeOpenScadRender.cancelled = true
     activeOpenScadRender.child.kill()
   }
+  for (const session of activeAssemblyRenders) {
+    session.cancelled = true
+    try { session.child.kill() } catch (_) {}
+  }
+  activeAssemblyRenders.clear()
 })
 
 app.on('activate', () => {
