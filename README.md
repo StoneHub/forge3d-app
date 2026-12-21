@@ -16,7 +16,7 @@ Forge3D runs the OpenSCAD executable installed on your machine and shows the res
 
 It is a public example of Monroe's desktop product engineering alongside his Android, cloud, and automation work.
 
-Current workflow: write `.scad`, render, then export an STL or slice with your installed PrusaSlicer and preview the layers before saving G-code. See [Slicing](docs/slicing.md).
+Current workflow: write `.scad`, render with native OpenSCAD, combine multiple `.scad` / `.stl` parts in **Assembly Mode** with portable `.forge3d` projects and native OpenSCAD booleans, then export a Z-up STL (or slice the Design model with your installed PrusaSlicer and preview the layers before saving G-code). See [Assembly Project format](docs/forge3d-file-format.md) and [Slicing](docs/slicing.md).
 
 ---
 
@@ -86,7 +86,8 @@ See the [Windows build and smoke test runbook](docs/BUILD-WINDOWS.md) for the CI
 - **Syntax-highlighted editor** — bracket matching, auto-close, auto-indent, tab-to-spaces
 - **Three.js viewport** — orbit (LMB), pan (RMB), zoom (scroll), grid, axes, edge overlay, dimensions
 - **Workspace helpers** — recent files, workspace browser, and parameter jump-to-source links
-- **STL export** — one-click export of the rendered geometry
+- **STL export** — Z-up export of the rendered Design model or combined visible Assembly parts
+- **Assembly Mode & [`.forge3d` Assembly Projects](docs/forge3d-file-format.md)** — import external `.scad` and `.stl` files beside the active render without mutating source files, apply position/rotation/scale transforms, track source and OpenSCAD dependency hashes with live stale detection, lock guards, last-good geometry, and `Locate…` relinking, run native OpenSCAD booleans (`union`, `subtract`, `intersect`) and surface-pick through-holes, save portable version 2 `.forge3d` projects with `.forge3d-cache/`, and export combined Z-up STLs
 - **[GRBL G-code export](docs/cnc-gcode-export.md)** — pocket and through-cut toolpaths with holding tabs for 2.5D parts on a CNC router
 - **[Local MCP modeling tools](docs/MCP.md)** — 15 provider-neutral tools for Design, multi-part Assembly, print-bed arrangement, STL export, and actual viewport PNG capture. The companion generates local client configuration; no provider account is required by Forge3D
 - **Dark / light theme**
@@ -117,20 +118,28 @@ The packaged Mac demo renders three OpenSCAD part sources, creates 51 additional
 ```
 forge3d-app/
 ├── electron/
-│   ├── main.mjs                    # IPC: native render, file dialogs, optional LSP
+│   ├── main.mjs                    # IPC: native render, Assembly project/boolean, slicer, optional LSP
+│   ├── assembly-project-io.mjs     # .forge3d v2 persistence, relative paths, hashes, cache pruning
+│   ├── assembly-boolean-openscad.mjs # Native OpenSCAD boolean adapter for Assembly Mode
+│   ├── slicer-prusa.mjs            # External PrusaSlicer CLI adapter
 │   ├── lsp-bin.mjs                 # External openscad-language-server discovery
 │   └── preload.cjs                 # Context bridge
 ├── src/
 │   ├── Forge3D.jsx                 # Main UI
 │   └── forge3d/
-│       ├── assembly.js             # Assembly scene data + transforms
-│       ├── assembly-sidebar.jsx    # Assembly workflow controls
+│       ├── assembly.js             # Assembly scene data + metrics
+│       ├── assembly-project.js     # .forge3d v2 serialization, dirty detection, watch paths
+│       ├── assembly-refresh.js     # Source-aware refresh/rebuild guards
+│       ├── assembly-boolean.js     # Backend-agnostic boolean intent + derived part helpers
+│       ├── assembly-sidebar.jsx    # Assembly parts list + project actions
+│       ├── assembly-inspector.jsx  # Selected-part source, transform, measurement, boolean controls
 │       ├── renderer.js             # Three.js viewport
 │       ├── editor.jsx              # Code editor
 │       ├── lsp-client.js           # Optional external LSP hook
 │       ├── params-sidebar.jsx      # Param controls and jump-to-source
 │       ├── start-sidebar.jsx       # Start panel with examples/templates
 │       ├── stl-parser.js           # Binary + ASCII STL
+│       ├── exporter.js             # Z-up STL export
 │       ├── gcode-export.js         # 2.5D CAM planning + GRBL G-code
 │       ├── cam-geometry.js         # Mesh sections + polygon offsets
 │       ├── interpreter.js          # OpenSCAD keyword/builtin tables for syntax highlighting
@@ -160,7 +169,7 @@ forge3d-app/
 - [x] Release screenshot fixture and per-platform capture automation
 - [x] GitHub Actions packaging for Windows, macOS, and Linux
 - [x] MIT license, public repo
-- [ ] Reference parts / assembly layer for loading a second `.scad` beside the active model
+- [x] Assembly Mode & version 2 `.forge3d` Assembly Projects (external `.scad`/`.stl` imports, transforms, live source refresh, native OpenSCAD booleans, combined Z-up STL export)
 - [x] Slice the Design model with an installed PrusaSlicer and preview the layers
 - [ ] Print Mode — bed arrangement of several parts, slicer profiles
 - [ ] Slicer settings embedded in `.scad` file as comment block

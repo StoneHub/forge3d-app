@@ -589,7 +589,7 @@ export default function Forge3D() {
   const currentRenderContext = { geometry: stlGeometry, renderMeta: currentRenderMeta, document: currentDesignDocument, building };
   const hasCurrentRenderableGeometry = isCurrentDesignRender(currentRenderContext);
   const hasCurrentFinalRender = hasCurrentRenderableGeometry && currentRenderMeta.profileId === 'final';
-  const canEnterAssembly = Boolean(hasCurrentRenderableGeometry || assemblyScene.parts.length > 0);
+  const canEnterAssembly = Boolean(hasCurrentRenderableGeometry || assemblyScene.parts.length > 0 || (assemblyScene.unbuiltParts?.length || 0) > 0);
   const refreshCurrentRenderBlockReason = getAssemblyRefreshBlockReason(selectedAssemblyPart, currentRenderContext);
   const canRefreshCurrentRender = !refreshCurrentRenderBlockReason;
   const booleanBusy = assemblyBooleanState.running;
@@ -1039,6 +1039,13 @@ export default function Forge3D() {
     updateAssemblyPartTransform(selectedAssemblyPart.id, { rotation: nextRotation });
   }, [selectedAssemblyPart, updateAssemblyPartTransform]);
 
+  const handleAssemblyScaleInput = useCallback((axisIndex, value) => {
+    if (!selectedAssemblyPart || selectedAssemblyPart.locked || !Number.isFinite(value) || value === 0) return;
+    const nextScale = [...selectedAssemblyPart.transform.scale];
+    nextScale[axisIndex] = value;
+    updateAssemblyPartTransform(selectedAssemblyPart.id, { scale: nextScale });
+  }, [selectedAssemblyPart, updateAssemblyPartTransform]);
+
   const handleImportAssemblyPart = useCallback(async (kind) => {
     try {
       const payload = await forgeAPI.importAssemblyPart({ kind });
@@ -1085,9 +1092,17 @@ export default function Forge3D() {
         setStatusMessage(`Assembly save failed: ${saved.error}`);
         return false;
       }
-      setAssemblyScenePath(saved.filePath || null);
+      const nextScenePath = saved.filePath || null;
+      const nextSignature = computeAssemblyDirtySignature(assemblyScene, assemblyMeasurement);
+      if (typeof latestAssemblyScenePathRef === 'object' && latestAssemblyScenePathRef) {
+        latestAssemblyScenePathRef.current = nextScenePath;
+      }
+      if (typeof latestSavedAssemblySignatureRef === 'object' && latestSavedAssemblySignatureRef) {
+        latestSavedAssemblySignatureRef.current = nextSignature;
+      }
+      setAssemblyScenePath(nextScenePath);
       if (typeof setSavedAssemblySignature === 'function') {
-        setSavedAssemblySignature(computeAssemblyDirtySignature(assemblyScene, assemblyMeasurement));
+        setSavedAssemblySignature(nextSignature);
       }
       if (typeof setPendingAssemblyExternalSnapshot === 'function') setPendingAssemblyExternalSnapshot(null);
       if (typeof setShowAssemblyExternalDiff === 'function') setShowAssemblyExternalDiff(false);
@@ -1142,11 +1157,25 @@ export default function Forge3D() {
       if (typeof setRebuildingPartIds === 'function') setRebuildingPartIds({});
       if (typeof setPendingAssemblyExternalSnapshot === 'function') setPendingAssemblyExternalSnapshot(null);
       if (typeof setShowAssemblyExternalDiff === 'function') setShowAssemblyExternalDiff(false);
+      const nextScenePath = payload.filePath || null;
+      const nextSignature = computeAssemblyDirtySignature(nextScene, nextMeasurement);
+      if (typeof latestAssemblySceneRef === 'object' && latestAssemblySceneRef) {
+        latestAssemblySceneRef.current = nextScene;
+      }
+      if (typeof latestAssemblyMeasurementRef === 'object' && latestAssemblyMeasurementRef) {
+        latestAssemblyMeasurementRef.current = nextMeasurement;
+      }
+      if (typeof latestAssemblyScenePathRef === 'object' && latestAssemblyScenePathRef) {
+        latestAssemblyScenePathRef.current = nextScenePath;
+      }
+      if (typeof latestSavedAssemblySignatureRef === 'object' && latestSavedAssemblySignatureRef) {
+        latestSavedAssemblySignatureRef.current = nextSignature;
+      }
       replaceAssemblySceneWithoutHistory(nextScene);
       setAssemblyMeasurement(nextMeasurement);
-      setAssemblyScenePath(payload.filePath || null);
+      setAssemblyScenePath(nextScenePath);
       if (typeof setSavedAssemblySignature === 'function') {
-        setSavedAssemblySignature(computeAssemblyDirtySignature(nextScene, nextMeasurement));
+        setSavedAssemblySignature(nextSignature);
       }
       setMode('assembly');
       setSidebarTab('assembly');
@@ -1304,9 +1333,13 @@ export default function Forge3D() {
             entry.id === partId ? { ...entry, status: nextStatus, statusDetail: errorDetail } : entry
           )),
         }), { recordHistory: false });
+        const errorPrefix = `${projectPart.name}: `;
         setResult((current) => ({
           ...current,
-          errors: [...(current.errors || []), `${projectPart.name}: ${errorDetail}`],
+          errors: [
+            ...(current.errors || []).filter((entry) => typeof entry !== 'string' || !entry.startsWith(errorPrefix)),
+            `${errorPrefix}${errorDetail}`,
+          ],
         }));
         if (!quiet) {
           setActiveTab('errors');
@@ -1315,12 +1348,19 @@ export default function Forge3D() {
         return { ok: false, status: nextStatus, error: errorDetail };
       }
 
-      let applied = false;
+      const currentSnapshot = latestAssemblySceneRef.current;
+      const existingBeforeUpdate = currentSnapshot.parts.find((entry) => entry.id === partId);
+      const pendingBeforeUpdate = !existingBeforeUpdate
+        ? (currentSnapshot.unbuiltParts || []).find((entry) => entry.id === partId)
+        : null;
+      const applied = Boolean(
+        (existingBeforeUpdate && !existingBeforeUpdate.locked)
+        || (pendingBeforeUpdate && !pendingBeforeUpdate.locked),
+      );
       updateAssemblyScene((current) => {
         const existing = current.parts.find((entry) => entry.id === partId);
         if (existing) {
           if (existing.locked) return current;
-          applied = true;
           const updatedParts = current.parts.map((entry) => {
             if (entry.id === partId) return applyAssemblyPartBuildResult(entry, response);
             if (entry.source?.kind === 'derived' && entry.metadata?.derivedFrom?.includes(partId)) {
@@ -1332,7 +1372,6 @@ export default function Forge3D() {
         }
         const pending = (current.unbuiltParts || []).find((entry) => entry.id === partId);
         if (!pending || pending.locked) return current;
-        applied = true;
         const { source, metadata } = projectSourceToPart(pending.source);
         const bytes = response.stl instanceof Uint8Array ? response.stl : new Uint8Array(response.stl);
         const promoted = createAssemblyPart({
@@ -1356,8 +1395,16 @@ export default function Forge3D() {
         };
       }, { recordHistory: false });
 
-      if (applied && !quiet) {
-        setStatusMessage(`Rebuilt ${projectPart.name}; placement preserved`);
+      if (applied) {
+        const errorPrefix = `${projectPart.name}: `;
+        setResult((current) => {
+          const prevErrors = current.errors || [];
+          const nextErrors = prevErrors.filter((entry) => typeof entry !== 'string' || !entry.startsWith(errorPrefix));
+          return nextErrors.length === prevErrors.length ? current : { ...current, errors: nextErrors };
+        });
+        if (!quiet) {
+          setStatusMessage(`Rebuilt ${projectPart.name}; placement preserved`);
+        }
       }
       return { ok: applied };
     } catch (error) {
@@ -1421,7 +1468,7 @@ export default function Forge3D() {
     });
     if (!chosen?.filePath) return;
 
-    updateAssemblyScene((current) => ({
+    const relinkScene = (current) => ({
       ...current,
       parts: current.parts.map((entry) => (
         entry.id === partId
@@ -1443,9 +1490,12 @@ export default function Forge3D() {
           }
           : entry
       )),
-    }));
+    });
+    const relinkedScene = relinkScene(activeScene);
+    latestAssemblySceneRef.current = relinkedScene;
+    updateAssemblyScene(relinkScene);
     setStatusMessage(`Relinked ${target.name || target.id} to ${chosen.name}`);
-    await rebuildAssemblyPart(partId);
+    await rebuildAssemblyPart(partId, { sceneOverride: relinkedScene });
   }, [forgeAPI, rebuildAssemblyPart, updateAssemblyScene]);
 
   const handleUpdateAssemblyPartParams = useCallback((partId, nextParams) => {
@@ -1491,9 +1541,13 @@ export default function Forge3D() {
     setRebuildingPartIds({});
     setPendingAssemblyExternalSnapshot(null);
     setShowAssemblyExternalDiff(false);
+    const nextSignature = computeAssemblyDirtySignature(nextScene, nextMeasurement);
+    latestAssemblySceneRef.current = nextScene;
+    latestAssemblyMeasurementRef.current = nextMeasurement;
+    latestSavedAssemblySignatureRef.current = nextSignature;
     replaceAssemblySceneWithoutHistory(nextScene);
     setAssemblyMeasurement(nextMeasurement);
-    setSavedAssemblySignature(computeAssemblyDirtySignature(nextScene, nextMeasurement));
+    setSavedAssemblySignature(nextSignature);
     setStatusMessage(
       reason === 'conflict-reload'
         ? `Reloaded ${openedPayload.name || 'assembly'} from disk`
@@ -1561,20 +1615,32 @@ export default function Forge3D() {
       presentPartIds,
     });
     const nextStatuses = response?.partStatuses || {};
-    const newlyStale = [];
+    const shouldUpdateStatus = (entry, evaluated) => {
+      if (!evaluated) return false;
+      if (entry.status === evaluated.status && entry.statusDetail === evaluated.reason) return false;
+      // Keep failed state unless the file disappeared, became current again, or changed again on disk.
+      if (entry.status === 'failed' && evaluated.status === 'stale' && entry.statusDetail) {
+        if (!evaluated.changedPaths?.length) return false;
+      }
+      return true;
+    };
+    const latestBeforeUpdate = latestAssemblySceneRef.current;
+    const newlyStale = [
+      ...latestBeforeUpdate.parts,
+      ...(latestBeforeUpdate.unbuiltParts || []),
+    ]
+      .filter((entry) => {
+        const evaluated = nextStatuses[entry.id];
+        return shouldUpdateStatus(entry, evaluated) && evaluated.status === 'stale' && !entry.locked;
+      })
+      .map((entry) => entry.id);
+
     updateAssemblyScene((current) => {
       let changed = false;
       const updateEntry = (entry) => {
         const evaluated = nextStatuses[entry.id];
-        if (!evaluated) return entry;
-        if (entry.status === evaluated.status && entry.statusDetail === evaluated.reason) return entry;
-        // Keep failed state unless the file disappeared or became current again.
-        if (entry.status === 'failed' && evaluated.status === 'stale' && entry.statusDetail) {
-          // If the source changed on disk while failed, retry by transitioning to stale.
-          if (!evaluated.changedPaths?.length) return entry;
-        }
+        if (!shouldUpdateStatus(entry, evaluated)) return entry;
         changed = true;
-        if (evaluated.status === 'stale' && !entry.locked) newlyStale.push(entry.id);
         return { ...entry, status: evaluated.status, statusDetail: evaluated.reason };
       };
       const parts = current.parts.map(updateEntry);
@@ -3397,6 +3463,7 @@ export default function Forge3D() {
                 onRemoveFromSelection={removeAssemblyPartFromSelection}
                 onResetParam={handleResetParam}
                 onRotationChange={handleAssemblyRotationInput}
+                onScaleChange={handleAssemblyScaleInput}
                 onSetPrimaryPart={setPrimaryAssemblyPart}
                 onToggleSnap={(enabled) => updateAssemblyScene((current) => ({ ...current, snap: { ...current.snap, enabled } }), { recordHistory: false })}
                 onUpdatePartParams={handleUpdateAssemblyPartParams}

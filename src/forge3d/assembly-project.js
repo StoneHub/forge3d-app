@@ -278,7 +278,7 @@ export function openAssemblyProject({ doc, meshes = {}, partStatuses = {} }) {
       locked: entry.locked === true,
     }));
   }
-  const selectedPartId = parts[0]?.id || null;
+  const selectedPartId = parts.find((part) => part.visible !== false)?.id || parts[0]?.id || null;
   return {
     scene: {
       parts,

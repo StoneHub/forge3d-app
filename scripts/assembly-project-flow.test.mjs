@@ -80,8 +80,15 @@ function harness({
   isAssemblyDirty = false,
   assemblyAutoRebuild = true,
   savedAssemblySignature = null,
+  asyncStateUpdates = false,
   forgeAPI = {},
 } = {}) {
+  const pendingStateUpdates = [];
+  const flushStateUpdates = () => {
+    while (pendingStateUpdates.length > 0) {
+      pendingStateUpdates.shift()();
+    }
+  };
   const state = {
     status: null,
     logs: ['earlier output'],
@@ -144,12 +151,20 @@ function harness({
       state.errors = [...(next.errors || [])];
     },
     setAssemblyScenePath: (value) => {
-      state.scenePath = value;
-      latestAssemblyScenePathRef.current = value;
+      const apply = () => {
+        state.scenePath = value;
+        latestAssemblyScenePathRef.current = value;
+      };
+      if (asyncStateUpdates) pendingStateUpdates.push(apply);
+      else apply();
     },
     setSavedAssemblySignature: (value) => {
-      state.savedSignature = value;
-      latestSavedAssemblySignatureRef.current = value;
+      const apply = () => {
+        state.savedSignature = value;
+        latestSavedAssemblySignatureRef.current = value;
+      };
+      if (asyncStateUpdates) pendingStateUpdates.push(apply);
+      else apply();
     },
     setPendingAssemblyExternalSnapshot: (value) => { state.pendingExternal = value; },
     setShowAssemblyExternalDiff() {},
@@ -157,13 +172,21 @@ function harness({
       state.rebuilding = typeof update === 'function' ? update(state.rebuilding) : update;
     },
     replaceAssemblySceneWithoutHistory: (next) => {
-      state.scene = next;
-      latestAssemblySceneRef.current = next;
+      const apply = () => {
+        state.scene = next;
+        latestAssemblySceneRef.current = next;
+      };
+      if (asyncStateUpdates) pendingStateUpdates.push(apply);
+      else apply();
     },
     updateAssemblyScene: (updater) => {
-      const next = typeof updater === 'function' ? updater(state.scene) : updater;
-      state.scene = next;
-      latestAssemblySceneRef.current = next;
+      const apply = () => {
+        const next = typeof updater === 'function' ? updater(state.scene) : updater;
+        state.scene = next;
+        latestAssemblySceneRef.current = next;
+      };
+      if (asyncStateUpdates) pendingStateUpdates.push(apply);
+      else apply();
     },
     setAssemblyMeasurement: (next) => {
       state.measurement = next;
@@ -180,9 +203,10 @@ function harness({
     + callback('locateAssemblyPartSource', 'handleUpdateAssemblyPartParams')
     + callback('applyExternalAssemblyProject', 'loadAssemblyProjectSnapshot')
     + callback('loadAssemblyProjectSnapshot', 'refreshAssemblyPartStatuses')
-    + ';globalThis.save = handleSaveAssemblyScene; globalThis.open = handleOpenAssemblyScene; globalThis.rebuild = rebuildAssemblyPart; globalThis.locate = locateAssemblyPartSource; globalThis.loadExternal = loadAssemblyProjectSnapshot;';
+    + callback('refreshAssemblyPartStatuses', 'handleSurfacePick')
+    + ';globalThis.save = handleSaveAssemblyScene; globalThis.open = handleOpenAssemblyScene; globalThis.rebuild = rebuildAssemblyPart; globalThis.locate = locateAssemblyPartSource; globalThis.loadExternal = loadAssemblyProjectSnapshot; globalThis.refreshStatuses = refreshAssemblyPartStatuses;';
   vm.runInNewContext(snippet, env);
-  return { env, state };
+  return { env, state, flushStateUpdates };
 }
 
 test('Save writes a .forge3d project (with measurements) and reports it in the Console', async (t) => {
@@ -503,4 +527,68 @@ test('per-part rebuild preserves transforms, guards failures & late results, and
   assert.equal(promoteFlow.state.scene.parts[0].id, 'new-part');
   assert.equal(promoteFlow.state.scene.parts[0].status, 'current');
   assert.deepEqual(promoteFlow.state.scene.parts[0].transform.position, [10, 5, -3], 'Z-up transform converted to viewport');
+});
+
+test('React 18 deferred state updates still trigger auto-rebuild, status messages, and Locate relink rebuilds', async (t) => {
+  const dir = tempDir(t);
+  const { assemblyScene } = scene(dir);
+  const newStl = viewportPositionsToStl(
+    createAssemblyGeometryFromDesignGeometry(new THREE.BoxGeometry(24, 8, 6).toNonIndexed()).getAttribute('position').array,
+  );
+  const rebuiltParts = [];
+
+  // 1. refreshAssemblyPartStatuses must auto-rebuild newly stale parts even when
+  //    setAssemblyHistory queues its updater asynchronously (React 18 batching).
+  const autoFlow = harness({
+    assemblyScene,
+    assemblyScenePath: path.join(dir, 'bench.forge3d'),
+    assemblyAutoRebuild: true,
+    asyncStateUpdates: true,
+    forgeAPI: {
+      checkAssemblyPartStatuses: async () => ({
+        partStatuses: { arm: { status: 'stale', reason: 'Source changed: parts/arm.scad', changedPaths: ['parts/arm.scad'] } },
+      }),
+      buildAssemblyPart: async ({ part }) => {
+        rebuiltParts.push(part.source.path);
+        return { ok: true, stl: Array.from(newStl), build: { lastGood: 'd'.repeat(64) } };
+      },
+    },
+  });
+  await autoFlow.env.refreshStatuses();
+  autoFlow.flushStateUpdates();
+  assert.equal(rebuiltParts.length, 1, 'auto-rebuild triggered despite deferred state updater');
+  assert.equal(autoFlow.state.scene.parts[0].status, 'current');
+
+  // 2. Manual rebuildAssemblyPart returns { ok: true }, updates status message, and clears prior part errors before React flushes.
+  autoFlow.state.errors.push('arm.scad: Syntax error on line 1');
+  const manualRes = await autoFlow.env.rebuild('arm');
+  assert.equal(manualRes.ok, true);
+  assert.match(autoFlow.state.status, /Rebuilt arm\.scad; placement preserved/);
+  assert.deepEqual(autoFlow.state.errors, [], 'successful rebuild clears prior error for that part');
+  autoFlow.flushStateUpdates();
+
+  // 3. Locate relinks a missing source and immediately rebuilds against the NEW path (not the old missing one).
+  const movedPath = path.join(dir, 'parts', 'arm-relocated.scad');
+  fs.writeFileSync(movedPath, 'cube([24, 8, 6]);\n');
+  const seenBuildPaths = [];
+  const locateFlow = harness({
+    assemblyScene: {
+      ...assemblyScene,
+      parts: [{ ...assemblyScene.parts[0], status: 'missing', statusDetail: 'Missing source' }],
+    },
+    assemblyScenePath: path.join(dir, 'bench.forge3d'),
+    asyncStateUpdates: true,
+    forgeAPI: {
+      locateAssemblyPartSource: async () => ({ filePath: movedPath, name: 'arm-relocated.scad' }),
+      buildAssemblyPart: async ({ part }) => {
+        seenBuildPaths.push(part.source.path);
+        return { ok: true, stl: Array.from(newStl), build: { lastGood: 'e'.repeat(64) } };
+      },
+    },
+  });
+  await locateFlow.env.locate('arm');
+  locateFlow.flushStateUpdates();
+  assert.deepEqual(seenBuildPaths, [movedPath], 'Locate must rebuild the newly linked path immediately');
+  assert.equal(locateFlow.state.scene.parts[0].source.filePath, movedPath);
+  assert.equal(locateFlow.state.scene.parts[0].status, 'current');
 });
