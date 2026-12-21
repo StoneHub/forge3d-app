@@ -1,0 +1,208 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/StoneHub/forge3d-app/blob/main/docs/schemas/forge3d-assembly-v2.schema.json",
+  "title": "Forge3D Assembly Project v2",
+  "description": "Portable plain-text sidecar describing an Assembly Project in OpenSCAD's Z-up frame (ADR 0001). Geometry is never embedded; built meshes live in .forge3d-cache/.",
+  "type": "object",
+  "required": ["format", "version", "parts"],
+  "additionalProperties": true,
+  "properties": {
+    "format": {
+      "const": "forge3d.assembly"
+    },
+    "version": {
+      "const": 2
+    },
+    "guide": {
+      "type": "string",
+      "format": "uri"
+    },
+    "units": {
+      "type": "string",
+      "enum": ["mm"],
+      "default": "mm"
+    },
+    "parts": {
+      "type": "array",
+      "items": { "$ref": "#/$defs/part" }
+    },
+    "measurements": {
+      "type": "array",
+      "items": { "$ref": "#/$defs/measurement" },
+      "default": []
+    },
+    "snap": {
+      "$ref": "#/$defs/snap"
+    }
+  },
+  "$defs": {
+    "vec3": {
+      "type": "array",
+      "prefixItems": [
+        { "type": "number" },
+        { "type": "number" },
+        { "type": "number" }
+      ],
+      "minItems": 3,
+      "maxItems": 3
+    },
+    "transform": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "position": { "$ref": "#/$defs/vec3" },
+        "rotation": { "$ref": "#/$defs/vec3" },
+        "scale": { "$ref": "#/$defs/vec3" }
+      }
+    },
+    "paramMap": {
+      "type": "object",
+      "propertyNames": {
+        "pattern": "^[A-Za-z_$][A-Za-z0-9_$]*$"
+      },
+      "additionalProperties": {
+        "oneOf": [
+          { "type": "number" },
+          { "type": "boolean" },
+          { "type": "string" },
+          { "type": "array" }
+        ]
+      }
+    },
+    "renderProfile": {
+      "type": "string",
+      "enum": ["quick", "final"]
+    },
+    "sha256Hex": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}$"
+    },
+    "partSource": {
+      "type": "object",
+      "required": ["kind"],
+      "oneOf": [
+        {
+          "properties": {
+            "kind": { "const": "scad" },
+            "path": { "type": ["string", "null"] },
+            "origin": { "type": "string", "enum": ["design"] },
+            "params": { "$ref": "#/$defs/paramMap" },
+            "profile": { "$ref": "#/$defs/renderProfile" },
+            "frozen": { "type": "boolean" }
+          },
+          "required": ["kind", "path"]
+        },
+        {
+          "properties": {
+            "kind": { "const": "stl" },
+            "path": { "type": ["string", "null"] },
+            "frozen": { "type": "boolean" }
+          },
+          "required": ["kind", "path"]
+        },
+        {
+          "properties": {
+            "kind": { "const": "inline-scad" },
+            "code": { "type": ["string", "null"] },
+            "origin": { "type": "string", "enum": ["unsaved", "mcp"] },
+            "params": { "$ref": "#/$defs/paramMap" },
+            "profile": { "$ref": "#/$defs/renderProfile" },
+            "frozen": { "type": "boolean" }
+          },
+          "required": ["kind", "code"]
+        },
+        {
+          "properties": {
+            "kind": { "const": "derived" },
+            "operation": { "type": ["string", "null"], "enum": ["union", "subtract", "intersect", null] },
+            "operands": {
+              "type": "array",
+              "items": { "type": "string", "minLength": 1 }
+            },
+            "hole": { "type": "object" },
+            "scad": { "type": "string" },
+            "frozen": { "type": "boolean" }
+          },
+          "required": ["kind", "operation", "operands"]
+        },
+        {
+          "properties": {
+            "kind": { "const": "hole" },
+            "diameter": { "type": "number", "exclusiveMinimum": 0 },
+            "depth": { "type": "number", "exclusiveMinimum": 0 },
+            "through": { "type": "boolean" },
+            "hole": { "type": "object" },
+            "scad": { "type": "string" },
+            "frozen": { "type": "boolean" }
+          },
+          "required": ["kind"]
+        }
+      ]
+    },
+    "buildMetadata": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "sources": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "string",
+            "pattern": "^sha256:[0-9a-f]{64}$"
+          }
+        },
+        "key": { "$ref": "#/$defs/sha256Hex" },
+        "lastGood": { "$ref": "#/$defs/sha256Hex" },
+        "openscadVersion": { "type": "string" }
+      }
+    },
+    "part": {
+      "type": "object",
+      "required": ["id", "source"],
+      "additionalProperties": true,
+      "properties": {
+        "id": { "type": "string", "minLength": 1 },
+        "name": { "type": "string" },
+        "source": { "$ref": "#/$defs/partSource" },
+        "transform": { "$ref": "#/$defs/transform" },
+        "visible": { "type": "boolean", "default": true },
+        "locked": { "type": "boolean", "default": false },
+        "build": { "$ref": "#/$defs/buildMetadata" }
+      }
+    },
+    "measurementPoint": {
+      "type": "object",
+      "required": ["position"],
+      "additionalProperties": false,
+      "properties": {
+        "position": { "$ref": "#/$defs/vec3" },
+        "partId": { "type": ["string", "null"] }
+      }
+    },
+    "measurement": {
+      "type": "object",
+      "required": ["id", "distance", "points"],
+      "additionalProperties": false,
+      "properties": {
+        "id": { "type": "string", "minLength": 1 },
+        "label": { "type": "string" },
+        "distance": { "type": "number", "minimum": 0 },
+        "createdAt": { "type": "number" },
+        "points": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/measurementPoint" },
+          "minItems": 2,
+          "maxItems": 2
+        }
+      }
+    },
+    "snap": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "enabled": { "type": "boolean" },
+        "translateStepMm": { "type": "number", "exclusiveMinimum": 0 },
+        "rotateStepDeg": { "type": "number", "exclusiveMinimum": 0 }
+      }
+    }
+  }
+}

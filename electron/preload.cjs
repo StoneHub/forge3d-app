@@ -26,7 +26,25 @@ contextBridge.exposeInMainWorld('forgeAPI', {
   unwatchFile: () => ipcRenderer.invoke('file:unwatch'),
   importAssemblyPart: (options) => ipcRenderer.invoke('assembly:importPart', options),
   openAssemblyScene: () => ipcRenderer.invoke('assembly:openScene'),
+  readAssemblyProject: (filePath) => ipcRenderer.invoke('assembly:readProject', filePath),
   saveAssemblyProject: (payload) => ipcRenderer.invoke('assembly:saveProject', payload),
+  buildAssemblyPart: (payload) => ipcRenderer.invoke('assembly:buildPart', payload),
+  checkAssemblyPartStatuses: (payload) => ipcRenderer.invoke('assembly:checkStatuses', payload),
+  locateAssemblyPartSource: (payload) => ipcRenderer.invoke('assembly:locateSource', payload),
+  confirmAssemblyDiscard: (payload) => ipcRenderer.invoke('assembly:confirmDiscard', payload),
+  watchAssemblyProject: (filePath) => ipcRenderer.invoke('assembly:watchProject', filePath),
+  unwatchAssemblyProject: () => ipcRenderer.invoke('assembly:unwatchProject'),
+  watchAssemblySources: (paths) => ipcRenderer.invoke('assembly:watchSources', paths),
+  onAssemblyProjectChanged: (cb) => {
+    const handler = (_event, payload) => cb(payload)
+    ipcRenderer.on('assembly:projectChanged', handler)
+    return () => ipcRenderer.removeListener('assembly:projectChanged', handler)
+  },
+  onAssemblySourceChanged: (cb) => {
+    const handler = (_event, payload) => cb(payload)
+    ipcRenderer.on('assembly:sourceChanged', handler)
+    return () => ipcRenderer.removeListener('assembly:sourceChanged', handler)
+  },
 
   // Zoom controls
   getZoomFactor: () => ipcRenderer.invoke('zoom:get'),
