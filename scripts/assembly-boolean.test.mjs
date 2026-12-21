@@ -317,7 +317,7 @@ test('derived boolean results stay derived and round-trip cleanly through .forge
 
 // ── UI flow test: Forge3D.jsx callbacks without visible Electron window ─────
 
-const forgeSource = fsSync.readFileSync(new URL('../src/Forge3D.jsx', import.meta.url), 'utf8');
+const forgeSource = fsSync.readFileSync(new URL('../src/Forge3D.jsx', import.meta.url), 'utf8').replace(/\r\n/g, '\n');
 function extractCallback(name, next) {
   const start = forgeSource.indexOf(`  const ${name} = useCallback`);
   const end = forgeSource.indexOf(`  const ${next} = useCallback`, start);
@@ -382,15 +382,16 @@ function makeUiBooleanHarness({ parts, selectedPartId, booleanOperandId, holePic
     },
   };
 
+  const applyHoleStart = forgeSource.indexOf('  const handleApplyHole = useCallback');
+  const applyHoleEnd = forgeSource.indexOf('  useEffect(() => () => {\n    cancelActiveBoolean();', applyHoleStart);
+  assert.ok(applyHoleStart >= 0 && applyHoleEnd > applyHoleStart, 'extract handleApplyHole');
+
   vm.runInNewContext(
     extractCallback('cancelActiveBoolean', 'runAssemblyBooleanOperation')
       + extractCallback('runAssemblyBooleanOperation', 'handleRunBooleanOperation')
       + extractCallback('handleRunBooleanOperation', 'rebuildAssemblyPart')
       + extractCallback('handleSurfacePick', 'handleApplyHole')
-      + forgeSource.slice(
-        forgeSource.indexOf('  const handleApplyHole = useCallback'),
-        forgeSource.indexOf('  useEffect(() => () => {\n    cancelActiveBoolean();'),
-      )
+      + forgeSource.slice(applyHoleStart, applyHoleEnd)
       + ';globalThis.runBoolean = handleRunBooleanOperation; globalThis.applyHole = handleApplyHole; globalThis.cancel = cancelActiveBoolean;',
     env,
   );
