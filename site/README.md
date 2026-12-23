@@ -8,14 +8,24 @@ Deploy (needs a Firebase login with access to the project):
 npm run deploy:site
 ```
 
-Screenshots are WebP copies of `docs/screenshots/`. If you add a third-party script, font or image host, add it to the CSP in `firebase.json` first.
+Pushes to `main` that touch `site/` also start `.github/workflows/deploy-site.yml`. Its Google Cloud sign-in was still being refused on 2026-12-14 (the identity provider only accepts StoneHub/monroes-tech), so check the run, and deploy by hand if it failed.
+
+The page shows the app instead of describing it (Monroe, 2026-12-23): names, clips and install steps, with no descriptive copy.
+
+Screenshots are WebP copies of `docs/screenshots/`. Fonts (Chivo and Chivo Mono, SIL OFL) are served from `assets/fonts/`. If you add a third-party script, font or image host, add it to the CSP in `firebase.json` first.
+
+Browsers may keep the CSS and scripts for an hour after a deploy. When you change one, bump its `?v=` date in `index.html` (and `404.html` for the CSS).
+
+## The vessel
+
+`vase.js` draws the shape in `scripts/site-demos/models/twisted_vessel.scad` as SVG and redraws it as the sliders move. It does not run OpenSCAD. Without JavaScript the page shows a still from the app.
 
 ## Feature demos
 
-The Live build, Dimension brackets and Measure tool cards link to looping MP4s in `assets/demos/`. `demos.js` opens them in a dialog (the links still work without JavaScript). To re-record them after UI changes, see `scripts/site-demos/README.md`.
+The Live build, Dimensions and Measure clips are looping MP4s in `assets/demos/`. To re-record them after UI changes, see `scripts/site-demos/README.md`.
 
 ## Looping clips
 
 The code-to-print illustration (`assets/loops/code-to-print.mp4`) shows the whole `vessel.scad` and the real 22,344-triangle export; it shows no file size because v3.2.0 writes ASCII STL. Its source is `media-src/forge3d/pipeline.html` in StoneHub/monroes-tech.
 
-The hero clip (`assets/loops/code-to-model.mp4`, poster `code-to-model.jpg`) is a stop-motion capture of the app made for monroes.tech. It was recorded in v3.0.2; the toolbar, Measure and dimension brackets it shows are unchanged in v3.2.0. Re-capture it at the next release. `loops.js` plays it only while it is on screen, pauses it while a demo dialog is open, and leaves it paused on its poster under reduced motion or Save-Data. Without JavaScript it shows the poster with native controls.
+`loops.js` plays each clip only while it is on screen, and leaves it paused on its poster under reduced motion or Save-Data. Without JavaScript the clips show their posters with native controls.
