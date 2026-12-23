@@ -1,16 +1,14 @@
-// Looping clip in the hero. The markup starts it paused on its poster with
+// Looping clips. The markup starts each one paused on its poster with
 // native controls, so it works without JavaScript. This swaps those controls
-// for one Play/Pause button, plays the clip only while it is on screen and no
-// demo dialog is open, and leaves it paused under reduced motion or Save-Data
+// for one Play/Pause button, plays a clip only while it is on screen, and leaves it paused under reduced motion or Save-Data
 // until the visitor presses Play.
 (function () {
   const reduceMotion = window.matchMedia('(prefers-reduced-motion: reduce)');
   const saveData = Boolean(navigator.connection && navigator.connection.saveData);
-  const dialog = document.getElementById('demo-dialog');
   const clips = [];
 
   function shouldPlay(clip) {
-    if (clip.userPaused || (dialog && dialog.open)) return false;
+    if (clip.userPaused) return false;
     // Autoplay waits for a quarter of the clip to be on screen; a Play press
     // only needs some of it showing.
     if (clip.userPlayed) return clip.ratio > 0;
@@ -74,8 +72,5 @@
     updateAll();
   }
 
-  if (dialog) {
-    new MutationObserver(updateAll).observe(dialog, { attributes: true, attributeFilter: ['open'] });
-  }
   if (reduceMotion.addEventListener) reduceMotion.addEventListener('change', updateAll);
 })();
