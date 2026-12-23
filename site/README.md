@@ -18,7 +18,7 @@ Browsers may keep the CSS and scripts for an hour after a deploy. When you chang
 
 ## The vessel
 
-`vase.js` draws the shape in `scripts/site-demos/models/twisted_vessel.scad` as SVG and redraws it as the sliders move. It does not run OpenSCAD. Without JavaScript the page shows a still from the app.
+`vase.js` draws the shape in `scripts/site-demos/models/twisted_vessel.scad` on a canvas, with its dimensions in SVG, and redraws it as the sliders move. It does not run OpenSCAD. Without JavaScript the page shows a still from the app.
 
 ## Feature demos
 

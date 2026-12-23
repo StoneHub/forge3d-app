@@ -30,24 +30,24 @@ h2 { font-size: 42px; }
 pre { margin: 0; overflow-x: auto; font: 400 16px/1.6 var(--mono); font-variant-ligatures: none; }
 pre b { color: #a83400; font-weight: 600; }
 .knobs { display: none; }
-.knobs.ready { display: grid; gap: 2px; }
+.ready .knobs { display: grid; gap: 2px; }
 .knobs label { display: grid; grid-template-columns: 76px minmax(0, 1fr) 44px; gap: 14px; align-items: center; font: 400 17px var(--mono); }
 .knobs input { width: 100%; height: 44px; margin: 0; accent-color: var(--ember); }
 .knobs output { font-weight: 600; }
 .vase-view { background: var(--paper); border-left: 2px solid var(--ink); }
-.vase-view svg { display: block; width: 100%; height: auto; max-height: 640px; }
-.vase-view svg:empty { display: none; }
+#vase, #vase-size { display: none; width: 100%; height: auto; max-height: 640px; aspect-ratio: 680 / 620; grid-area: 1 / 1; }
+#vase { object-fit: contain; }
+.ready .vase-view { display: grid; align-content: start; }
+.ready #vase, .ready #vase-size { display: block; }
 .vase-view noscript img { display: block; width: 100%; height: auto; }
-#vase ellipse { fill: #dfe3e5; }
-#vase .faces { stroke-width: .8; }
-#vase .brackets { fill: none; stroke: var(--ink); stroke-width: 1.5; }
-#vase text { fill: var(--ink); font: 600 20px var(--mono); }
+#vase-size path { fill: none; stroke: var(--ink); stroke-width: 1.5; }
+#vase-size text { fill: var(--ink); font: 600 20px var(--mono); }
 
 .work { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(480px, 100%), 1fr)); gap: 40px max(2vw, 16px); padding: var(--gutter); background: var(--ink); color: var(--paper); }
 .work :focus-visible { outline-color: var(--paper); }
 .work figure { margin: 0; }
 .work video, .work img { display: block; width: 100%; height: auto; aspect-ratio: 16 / 10; object-fit: cover; }
-.work img { object-position: 50% 0; }
+.work img { aspect-ratio: 1100 / 790; object-position: 50% 0; }
 .work img.low { object-position: 50% 60%; }
 .work figcaption { padding-top: 12px; font-size: 26px; font-weight: 800; letter-spacing: -.02em; }
 .work a { color: #ff9a66; }
@@ -69,7 +69,7 @@ pre b { color: #a83400; font-weight: 600; }
 .visually-hidden { position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0; }
 
 /* One column: the vessel first, its sliders under it, then the code. */
-@media (max-width: 859px) {
+@media (max-width: 839px) {
   .vase-code { display: contents; }
   .vase-view { order: 1; border-left: 0; border-bottom: 2px solid var(--ink); }
   .knobs { order: 2; padding: 16px var(--gutter) 0; }
