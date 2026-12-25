@@ -5,7 +5,6 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { spawn } from 'node:child_process';
-import electron from 'electron';
 
 const repo = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 
@@ -13,6 +12,7 @@ test('Assembly Project V1 end-to-end headless Electron proof (#6, #17)', {
   skip: process.env.FORGE3D_RUN_ELECTRON_TESTS !== '1' && 'opt in with FORGE3D_RUN_ELECTRON_TESTS=1',
   timeout: 180_000,
 }, async () => {
+  const { default: electron } = await import('electron');
   await fs.access(path.join(repo, 'dist', 'index.html'));
 
   const workRoot = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), 'forge3d-assembly-v1-proof-')));

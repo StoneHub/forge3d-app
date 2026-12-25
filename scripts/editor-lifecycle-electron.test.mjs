@@ -5,7 +5,6 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { spawn } from 'node:child_process';
-import electron from 'electron';
 import { createServer, normalizePath } from 'vite';
 
 const repo = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -13,6 +12,7 @@ test('native CodeEditor detaches diff models before disposal under StrictMode', 
   skip: process.env.FORGE3D_RUN_ELECTRON_TESTS !== '1' && 'opt in with FORGE3D_RUN_ELECTRON_TESTS=1',
   timeout: 60_000,
 }, async () => {
+  const { default: electron } = await import('electron');
   const profile = await fs.mkdtemp(path.join(os.tmpdir(), 'forge3d-editor-lifecycle-'));
   const server = await createServer({ root: repo, configFile: path.join(repo, 'vite.config.js'), server: { port: 5176, strictPort: true, host: '127.0.0.1' } });
   let child;

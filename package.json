@@ -39,6 +39,9 @@
     "vite": "^6.0.0",
     "wait-on": "^8.0.1"
   },
+  "overrides": {
+    "yauzl": "^3.2.0"
+  },
   "build": {
     "afterPack": "scripts/macos-adhoc-sign.mjs",
     "appId": "com.forge3d.app",
@@ -80,5 +83,9 @@
       "target": "AppImage",
       "icon": "build/icon.png"
     }
+  },
+  "allowScripts": {
+    "electron@33.4.11": true,
+    "esbuild@0.25.12": true
   }
 }
