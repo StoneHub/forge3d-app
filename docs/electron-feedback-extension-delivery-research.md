@@ -17,7 +17,7 @@ The experiment ran from isolated branch `codex/feedback-extension-dogfood`, base
 Command:
 
 ```sh
-FORGE3D_FEEDBACK_EXTENSION=/Users/monroe/Developer/GitRepos/webDevFeedbackExt \
+FORGE3D_FEEDBACK_EXTENSION=../webDevFeedbackExt \
 FORGE3D_SKIP_START_PREVIEWS=1 \
 npm run dev
 ```
