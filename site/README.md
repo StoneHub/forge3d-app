@@ -2,13 +2,13 @@
 
 Static landing page served by Firebase Hosting site `forge3d-space` (project `possible-haven-471616-f0`, target `forge3d-site` in `.firebaserc`). Security headers, including a strict CSP with no inline scripts or styles, are set in the root `firebase.json`.
 
-Deploy (needs a Firebase login with access to the project):
+Deploy by hand (needs a Firebase login with access to the project):
 
 ```bash
 npm run deploy:site
 ```
 
-Pushes to `main` that touch `site/` also start `.github/workflows/deploy-site.yml`. Its Google Cloud sign-in was still being refused on 2026-12-14 (the identity provider only accepts StoneHub/monroes-tech), so check the run, and deploy by hand if it failed.
+Pushes to `main` that touch `site/` deploy themselves through `.github/workflows/deploy-site.yml` (working since 2026-12-27, when this repo was added to the Google sign-in's trusted list).
 
 The page shows the app instead of describing it (Monroe, 2026-12-23): names, clips and install steps, with no descriptive copy.
 
