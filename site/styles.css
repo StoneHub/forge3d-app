@@ -39,6 +39,12 @@ pre b { color: #a83400; font-weight: 600; }
 #vase { object-fit: contain; }
 .ready .vase-view { display: grid; align-content: start; }
 .ready #vase, .ready #vase-size { display: block; }
+/* Hold the sliders' and vessel's space until vase.js draws them, so the page below doesn't jump. */
+@media (scripting: enabled) {
+  .knobs { display: grid; gap: 2px; }
+  .vase-view { display: grid; align-content: start; }
+  #vase, #vase-size { display: block; }
+}
 .vase-view noscript img { display: block; width: 100%; height: auto; }
 #vase-size path { fill: none; stroke: var(--ink); stroke-width: 1.5; }
 #vase-size text { fill: var(--ink); font: 600 20px var(--mono); }
