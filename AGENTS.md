@@ -124,3 +124,8 @@ Export → 3D print slices the last Design render with the installed PrusaSlicer
 - `window.forgeAPI` is required — Forge3D does not support standalone browser runtime
 - Three.js scene is rebuilt on every render (no diffing)
 - localStorage auto-saves on every code change — bad code persists across reloads
+
+## Issues and domain docs
+- Track work in GitHub Issues: `docs/agents/issue-tracker.md`
+- Triage labels: `docs/agents/triage-labels.md`
+- Domain docs: `docs/agents/domain.md`
